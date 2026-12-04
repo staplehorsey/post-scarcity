@@ -28,6 +28,12 @@ The priority before any new settlement types. "Playable" means: the site is live
 - [ ] **Sell what everyone gets**: per-family first, honest per-person figure, shareable posts and postcard (`docs/design/copy-deck.md`, `src/copy.js`), then wire in.
 - [ ] **The Build page**: materials and robots, interactive (`build.html`).
 
+### Decisions, 2026-12-04 evening (user)
+
+- **Name: Post Scarcity Sim.** Rename titles, HUD, copy and share text.
+- **Shared space in two tiers:** residents' rooms they vote on, and open rooms other communities flow through (the city's local venues). See HOMES_SPEC.md.
+- **Multiple building shapes**, not one tower form: crescent, trefoil and more; then generated variety.
+
 ### Side track (user, 2026-12-04): grand recreation — after the main improvements are deployed
 
 - [ ] Underground mountain as a real-time **3D cutaway** you can rotate, showing the scale of the earth removed; far less text (in progress in `src/ski*`).

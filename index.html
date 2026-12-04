@@ -4,10 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta http-equiv="Cache-Control" content="no-cache">
-  <title>Megacity: the whole country in one city</title>
+  <title>Post Scarcity Sim: the whole country in one garden city</title>
   <meta name="description" content="Drop a pin anywhere on Earth and grow one garden megacity big enough for everyone in the United States: towers with planted terraces, parks on every block, and recreation no city can afford today.">
   <meta name="theme-color" content="#f6f1e4">
-  <meta property="og:title" content="Megacity: the whole country in one city">
+  <meta property="og:title" content="Post Scarcity Sim: the whole country in one garden city">
   <meta property="og:description" content="Drop a pin anywhere on Earth and grow a garden city for a whole country.">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23f6f1e4'/%3E%3Cpath d='M7 25V15h4v10M13 25V8h5v17M20 25V12h5v13' fill='%232f6f4f'/%3E%3Cpath d='M6 15h6M12 8h7M19 12h7' stroke='%237fb069' stroke-width='2'/%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -21,7 +21,7 @@
     // release. It is appended to the stylesheet and the entry module, and an import map adds
     // it to every module the page imports, so one release is never mixed with another.
     (function () {
-      var BUILD = '2026.12.04-5';
+      var BUILD = '2026.12.04-6';
       window.MEGACITY_BUILD = BUILD;
       var base = document.getElementById('srcBase').href; // absolute URL of src/
       var modules = ['app.js', 'render.js', 'relief.js', 'growth.js', 'config.js', 'compare.js', 'patterns.js', 'version.js', 'geo.js', 'terrain.js', 'synthetic.js', 'presets.js',
@@ -53,7 +53,7 @@
           <span id="sheetToggleLabel" class="sr-only">Hide controls</span>
         </button>
         <div class="brand-row">
-          <h1 class="brand">Megacity</h1>
+          <h1 class="brand">Post Scarcity Sim</h1>
           <div class="theme" role="radiogroup" aria-label="Map look">
             <label class="theme__opt"><input type="radio" name="theme" value="day" checked>
               <span><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.6M12 18.9v2.6M2.5 12h2.6M18.9 12h2.6M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8"/></svg>Day</span></label>
