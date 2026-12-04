@@ -16,6 +16,7 @@ export const DEFAULT_PARAMS = {
                            // budget (any positive weights, normalised here); null = the reference mix in the data
   attractions: true,       // place the large-recreation catalog (src/data/attractions.js)
   attractionDensity: 1,    // multiplier on the catalog's counts (0 = none, 1 = reference, 2 = double)
+  skyline: CONFIG.growth.skyline, // 'gentle' | 'varied' | 'dramatic': how far the tallest cells rise above the average
   population: 0,           // with floorM2Total: people = built floor area x population / floorM2Total
   floorM2Total: 0,         // household scenario: total floor area computed by the UI (see estimateDemand)
   maxSlope: 0.35,
@@ -106,6 +107,22 @@ export function normalizeClassShares(shares) {
   if (!(tot > 0)) return normalizeClassShares(null);
   for (const id of PARK_SIZE_CLASSES) out[id] /= tot;
   return out;
+}
+
+/**
+ * The skyline setting as numbers, for an average of avgF floors:
+ *   cap     no cell's mean height goes above this
+ *   top     what the designed peaks reach for
+ *   fabMax  where the ordinary fabric levels off
+ * gentle:   the tallest cells are about twice the average (60 floors at an average of 30); the
+ *           floor area a dramatic skyline stacks downtown is spread outward instead.
+ * varied:   up to four times the average (120 at 30).
+ * dramatic: supertall cores, up to the 220-floor limit.
+ */
+export function skylineLimits(skyline, avgF) {
+  if (skyline === 'dramatic') return { cap: MAX_FLOORS, top: Math.min(0.96 * MAX_FLOORS, 60 + 2.6 * avgF), fabMax: Math.min(MAX_FLOORS, Math.max(0.72 * MAX_FLOORS, 1.4 * avgF)) };
+  const cap = Math.min(MAX_FLOORS, Math.round(skyline === 'varied' ? Math.max(4 * avgF, avgF + 30) : Math.max(2 * avgF, avgF + 10)));
+  return { cap, top: skyline === 'varied' ? 0.96 * cap : cap, fabMax: Math.min(cap, Math.max((skyline === 'varied' ? 0.72 : 0.85) * cap, 1.3 * avgF)) };
 }
 
 // ---------------------------------------------------------------- desirability
@@ -232,6 +249,7 @@ export function growCity(grid, sources, params, onProgress) {
   const plate = P.platefM2, ltow = P.landPerTowerM2;
   const pf = Math.min(0.9, Math.max(0, P.parkFraction));
   const avgF = Math.min(MAX_FLOORS, Math.max(MIN_FLOORS, P.avgFloors));
+  const SKY = skylineLimits(P.skyline, avgF);
   const bridgeMax = Math.max(0, P.bridgeCells | 0);
 
   // Expected city radius sets the scale of the organic noise and of the long-range water pull,
@@ -1471,7 +1489,7 @@ export function growCity(grid, sources, params, onProgress) {
   // can be put where the homes are and big parks can stay off the skyline peaks.
   function proxyFor(s, cells, n) {
     const { peaks: PK, clusters: CL } = villages[s];
-    const TOP = Math.min(0.96 * MAX_FLOORS, 60 + 2.6 * avgF);
+    const TOP = SKY.top;
     let sum = 0;
     for (let i = 0; i < n; i++) {
       const c = cells[i];
@@ -1518,7 +1536,7 @@ export function growCity(grid, sources, params, onProgress) {
     const lrBin = (b) => lrMin + ((b + 0.5) / LOGH) * span;
     // Soft knee: the fabric eases toward its own ceiling (well under the cap at ordinary
     // averages) so only the designed peaks reach supertall heights.
-    const FAB_MAX = Math.min(MAX_FLOORS, Math.max(0.72 * MAX_FLOORS, 1.4 * avgF));
+    const FAB_MAX = SKY.fabMax;
     const KNEE = 0.6 * FAB_MAX, KR = FAB_MAX - KNEE;
     const knee = (f) => (f > KNEE ? KNEE + KR * (1 - Math.exp(-(f - KNEE) / KR)) : f);
     const histBuilt = (la, p) => {
@@ -1555,13 +1573,13 @@ export function growCity(grid, sources, params, onProgress) {
     }
     // Supertall peaks: blend from the fabric height toward TOP by the peak weight g (0..1).
     // Their top height scales with the average (a 20-floor city gets ~110-floor spires).
-    const TOP = Math.min(0.96 * MAX_FLOORS, 60 + 2.6 * avgF);
+    const TOP = SKY.top;
     const floorAt = (la, pp, c) => {
       let f = knee(Math.exp(la + pp * lrRaw[c]));
       const g = raw[c];
       if (g > 0.002 && f < TOP) f += (TOP - f) * Math.pow(g, 1.25);
       f = Math.round(f);
-      return f < MIN_FLOORS ? MIN_FLOORS : f > MAX_FLOORS ? MAX_FLOORS : f;
+      return f < MIN_FLOORS ? MIN_FLOORS : f > SKY.cap ? SKY.cap : f;
     };
     const built = (la, pp) => {
       let b = 0;

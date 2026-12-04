@@ -1,6 +1,6 @@
 // Offline Node tests for src/growth.js.  Run: node tests/growth.test.mjs
 import { fileURLToPath } from 'node:url';
-import { growCity, estimateDemand, attractionPlan, DEFAULT_PARAMS, PARK_CLASS_IDS } from '../src/growth.js';
+import { growCity, estimateDemand, attractionPlan, DEFAULT_PARAMS, PARK_CLASS_IDS, skylineLimits } from '../src/growth.js';
 import { MADRID } from '../src/data/madrid.js';
 import { ATTRACTIONS, CITY_POPULATION } from '../src/data/attractions.js';
 
@@ -247,7 +247,8 @@ function madridStructure(g, res, params) {
   console.log(`   attractions: ${T.attractionCount} on ${fmt(T.attractionKm2)} km2 = ${(100 * T.attractionKm2 / T.landKm2).toFixed(2)}% of city land; street trees ${fmt(T.streetTreesEst, 0)}`);
 }
 
-const P = { avgFloors: 60, platefM2: 2322.6, landPerTowerM2: 9290.3, parkFraction: 0.14, maxSlope: 0.35, maxElev: 3200, bridgeCells: 3, seed: 1, sqftPerPerson: 4500 };
+// (the older checks below were written for the dramatic skyline; the three settings have their own section)
+const P = { avgFloors: 60, platefM2: 2322.6, landPerTowerM2: 9290.3, parkFraction: 0.14, maxSlope: 0.35, maxElev: 3200, bridgeCells: 3, seed: 1, sqftPerPerson: 4500, skyline: 'dramatic' };
 const fmt = (v, d = 1) => Number(v).toLocaleString('en-US', { maximumFractionDigits: d });
 
 async function main() {
@@ -513,6 +514,36 @@ async function main() {
     // tower spacing
     const wide = run({ landPerTowerM2: 1.5 * P.landPerTowerM2 });
     check(Math.abs(wide.T.towerLandKm2 / ref.T.towerLandKm2 - 1.5) < 0.02 && Math.abs(wide.T.towers - ref.T.towers) / ref.T.towers < 0.01, `land per tower x1.5: tower land ${fmt(ref.T.towerLandKm2)} -> ${fmt(wide.T.towerLandKm2)} km2, same towers`);
+  }
+
+  // ---------------- skyline settings: the height histogram of each
+  console.log('skyline: gentle (default), varied, dramatic at an average of 30 floors');
+  {
+    check(DEFAULT_PARAMS.skyline === 'gentle', 'the default skyline is gentle');
+    const population = 60e6, avg = 30;
+    const est = estimateDemand({ population, avgFloors: avg });
+    const g = syntheticTerrain({ lon: -121.81, lat: 36.27, radiusKm: est.radiusKm, z: 10, seed: 5 });
+    const pin = coastPin(g, 4000);
+    const stats = {};
+    for (const sk of ['gentle', 'varied', 'dramatic']) {
+      const PP = { ...P, avgFloors: avg, population, skyline: sk };
+      const res = growCity(g, [{ id: 'a', name: 'A', gx: pin.gx, gy: pin.gy, demandM2: est.totalFloorM2 }], PP);
+      const L = skylineLimits(sk, avg), T = res.stats.total;
+      let tw = 0, mid = 0, tall = 0, max = 0, n = 0, over = 0, dense = 0;
+      for (let i = 0; i < res.kind.length; i++) {
+        if (res.kind[i] !== 1) continue;
+        const f = res.floors[i], t = res.towers[i]; n++;
+        tw += t * f; if (f >= 8 && f <= 40) mid += t * f; if (f > 2 * avg) tall += t * f; if (f > max) max = f; if (f > L.cap) over++;
+      }
+      stats[sk] = { max, mid: mid / tw, tall: tall / tw, land: T.landKm2 };
+      console.log(`   ${sk.padEnd(8)} cap ${L.cap}: tallest ${max} floors, mean ${fmt(T.meanFloors)}; homes in 8-40 floor buildings ${(100 * mid / tw).toFixed(0)}%, above ${2 * avg} floors ${(100 * tall / tw).toFixed(1)}%; land ${fmt(T.landKm2)} km2`);
+      check(over === 0 && max <= L.cap, `${sk}: no cell above its cap of ${L.cap} floors (tallest ${max})`);
+      check(Math.abs(T.builtM2 - est.totalFloorM2) / est.totalFloorM2 <= 0.005 && Math.abs(T.meanFloors - avg) < 1.5, `${sk}: demand met exactly, mean ${fmt(T.meanFloors)} floors`);
+      checkLayout(g, res, PP, `skyline ${sk}`, { quiet: true });
+    }
+    check(stats.gentle.max <= 2 * avg && stats.gentle.mid >= 0.6 && stats.gentle.tall === 0, `gentle: tallest ${stats.gentle.max} (at most ${2 * avg}), ${(100 * stats.gentle.mid).toFixed(0)}% of homes in 8 to 40 floor buildings`);
+    check(stats.varied.max > stats.gentle.max && stats.varied.max <= 4 * avg && stats.dramatic.max > stats.varied.max && stats.dramatic.max >= 125, `tallest cell: gentle ${stats.gentle.max} < varied ${stats.varied.max} < dramatic ${stats.dramatic.max}`);
+    check(Math.abs(stats.gentle.land - stats.dramatic.land) / stats.dramatic.land < 0.01, `the same land either way: the floor area is spread outward, not added (${fmt(stats.gentle.land)} vs ${fmt(stats.dramatic.land)} km2)`);
   }
 
   // ---------------- coarse grid, two pins: small grounds must not be dropped (the merged-pins bug)

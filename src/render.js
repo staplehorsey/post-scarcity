@@ -16,6 +16,9 @@ import { CONFIG } from './config.js';
 // Drawing parameters live in src/config.js (CONFIG.render, CONFIG.tower); the constants below are read from it.
 const RC = CONFIG.render;
 export const DETAIL_ZOOM = RC.detailZoom;
+export const MASSING_ZOOM = RC.massingZoom; // buildings first appear here, as tiny massing over the overview
+const FADE_SPAN = RC.detailFadeZooms;       // the close-up fades in over this many zoom levels
+export const PICK_ZOOM = RC.pickZoom;       // from here a click or hover picks one building
 const PAD = 0.15; // detail canvas margin, as a fraction of the viewport
 export const LABEL_ZOOM = RC.labelZoom;
 export const ATTRACTION_LABEL_ZOOM = RC.attractionLabelZoom;
@@ -27,7 +30,7 @@ const SUN = RC.sun; // screen direction the shadows fall (to the east-south-east
 const MAX_TOWER_FLOORS = CONFIG.tower.maxFloors;
 const CH = 16;            // chunk size (cells) for the cached tower layout
 const CHUNK_CACHE = 320;  // chunks kept per city (LRU)
-const TREC = 12, OREC = 6, BREC = 5;
+const TREC = 16, OREC = 6, BREC = 5;
 const STREET_TREES_PER_KM2 = CONFIG.parks.streetTreesPerKm2;
 
 const ATTR_BY_ID = new Map(ATTRACTIONS.map((a) => [a.id, a]));
@@ -95,9 +98,9 @@ const floorsT = (f) => Math.max(0, Math.min(1, Math.log(Math.max(4, f) / 4) / Ma
 // curving lanes instead of ruled lines. Offsets are in cells, at most about a third of a cell.
 const WARP_A = RC.warpCells, WARP_F = 0.14;
 // A second, shorter wave (about three cells long) turns straight block edges into S-curves.
-const WARP_B = RC.warpMidCells, WARP_G = 0.31;
-const warpX = (gx, gy) => gx + WARP_A * (fbm(gx * WARP_F + 3.7, gy * WARP_F - 1.3, 201, 2) - 0.5) + WARP_B * (fbm(gx * WARP_G + 1.9, gy * WARP_G + 7.7, 203, 1) - 0.5) + 0.22 * (fbm(gx * 0.55, gy * 0.55, 205, 1) - 0.5);
-const warpY = (gx, gy) => gy + WARP_A * (fbm(gx * WARP_F - 8.1, gy * WARP_F + 5.9, 202, 2) - 0.5) + WARP_B * (fbm(gx * WARP_G - 5.3, gy * WARP_G + 2.2, 204, 1) - 0.5) + 0.22 * (fbm(gx * 0.55 + 4.4, gy * 0.55, 206, 1) - 0.5);
+const WARP_B = RC.warpMidCells, WARP_G = 0.31, WARP_C = RC.warpFineCells;
+const warpX = (gx, gy) => gx + WARP_A * (fbm(gx * WARP_F + 3.7, gy * WARP_F - 1.3, 201, 2) - 0.5) + WARP_B * (fbm(gx * WARP_G + 1.9, gy * WARP_G + 7.7, 203, 1) - 0.5) + WARP_C * (fbm(gx * 0.55, gy * 0.55, 205, 1) - 0.5);
+const warpY = (gx, gy) => gy + WARP_A * (fbm(gx * WARP_F - 8.1, gy * WARP_F + 5.9, 202, 2) - 0.5) + WARP_B * (fbm(gx * WARP_G - 5.3, gy * WARP_G + 2.2, 204, 1) - 0.5) + WARP_C * (fbm(gx * 0.55 + 4.4, gy * 0.55, 206, 1) - 0.5);
 function warpPts(p) {
   const o = new Float32Array(p.length);
   for (let j = 0; j < p.length; j += 2) { o[j] = warpX(p[j], p[j + 1]); o[j + 1] = warpY(p[j], p[j + 1]); }
@@ -152,62 +155,45 @@ const DAY = {
   beacon: null, glow: false,
 };
 
+// Night is the same garden city by moonlight: the same roofs, terraces and trees in cool
+// blue-greens, warm light in a minority of windows, lantern-lit lanes, and dark skies (the
+// ground is not washed in light).
 const NIGHT = {
   name: 'night',
-  seaShallow: [10, 26, 44], seaDeep: [4, 12, 24], shallows: [16, 38, 54], foam: [30, 54, 66],
-  landLow: [34, 40, 30], landMid: [46, 48, 36], landDry: [62, 56, 44], landRock: [70, 64, 58], landSnow: [92, 92, 96], sand: [44, 42, 34],
-  shadeLo: 0.45, shadeHi: 1.35,
-  paving: [22, 22, 30], garden: [18, 34, 26], court: [34, 32, 34],
-  park: { 0: [18, 50, 32], 2: [20, 54, 34], 3: [18, 50, 32], 4: [16, 46, 30], 5: [12, 38, 26], 6: [16, 48, 40], 7: [30, 70, 66] },
-  attr: { savanna: [40, 44, 28], park: [18, 48, 32], garden: [22, 52, 36], sand: [48, 46, 36], wild: [12, 36, 24], meadow: [24, 52, 34], rock: [50, 42, 36], plaza: [40, 36, 34] },
-  nearWater: [92, 66, 40], bridge: [255, 214, 160],
+  seaShallow: [14, 34, 54], seaDeep: [6, 16, 30], shallows: [22, 50, 66], foam: [40, 66, 78],
+  landLow: [34, 44, 38], landMid: [44, 50, 42], landDry: [58, 56, 48], landRock: [70, 68, 66], landSnow: [112, 118, 128], sand: [52, 52, 46],
+  shadeLo: 0.5, shadeHi: 1.3,
+  paving: [44, 50, 60], garden: [30, 62, 50], court: [56, 62, 70],
+  park: { 0: [26, 70, 50], 2: [28, 74, 52], 3: [26, 70, 50], 4: [22, 64, 46], 5: [16, 52, 40], 6: [24, 66, 58], 7: [58, 70, 72] },
+  attr: { savanna: [54, 60, 44], park: [26, 68, 50], garden: [30, 72, 54], sand: [62, 62, 54], wild: [16, 50, 38], meadow: [32, 70, 50], rock: [62, 58, 56], plaza: [58, 58, 62] },
+  nearWater: [70, 96, 120], bridge: [150, 140, 124],
   ovStone: [0, 0, 0], ovWhite: [0, 0, 0], ovGreen: [0, 0, 0],
-  ovRoad: { 1: 'rgba(255,244,222,1)', 2: 'rgba(255,214,150,0.9)', 3: 'rgba(255,186,110,0.6)' },
-  ovRoadCase: { 1: 'rgba(255,214,150,0.22)', 2: 'rgba(255,190,110,0.14)', 3: null },
+  ovRoad: { 1: 'rgba(255,232,196,0.9)', 2: 'rgba(255,208,150,0.6)', 3: 'rgba(255,190,120,0.4)' },
+  ovRoadCase: { 1: 'rgba(255,214,150,0.14)', 2: null, 3: null },
   ovEdge: null, ovShadow: null,
-  water: [8, 22, 38], waterEdge: [20, 42, 58], canal: [20, 48, 66], canalEdge: [70, 58, 44],
-  lane: [70, 54, 38], laneCase: [9, 9, 13], path: [56, 50, 40],
-  road: [255, 226, 176], roadCase: [10, 10, 15], tram: [255, 236, 200], median: [20, 52, 34],
-  treeDark: [12, 36, 22], treeLite: [44, 92, 56], treeGold: [70, 96, 50], treeShadow: null,
-  forestDark: [8, 28, 18], forestLite: [30, 70, 44],
-  plaza: [58, 52, 48], pocket: [22, 58, 36], pocketEdge: [16, 44, 28], orchard: [24, 54, 34], allot: [[22, 50, 32], [44, 44, 30], [18, 44, 28], [50, 46, 32]],
-  awning: [[255, 196, 120], [255, 224, 170], [255, 240, 214], [200, 160, 110], [255, 180, 110]],
-  shadow: 'rgb(0,0,6)', shadowAlpha: 0.45,
-  mats: null, // night faces come from the lit-window ramps below
-  glass: [255, 214, 150], sill: [255, 240, 214],
-  terrace: [[20, 50, 32], [16, 42, 28]], terraceRim: [120, 96, 66],
-  roofs: [[18, 44, 30], [26, 26, 32], [34, 32, 36], [46, 30, 26]],
-  roofGarden: [28, 66, 40], pv: [16, 24, 40], pvLine: [70, 96, 130], roofRidge: [90, 60, 46],
-  podFace: [38, 30, 24], podShade: [26, 22, 20], podRoof: [18, 44, 30],
-  bridge2: [255, 214, 150], bridgeShade: [30, 24, 20], bridgeGreen: [40, 84, 52],
-  glassDome: [120, 150, 150], glassHi: [255, 236, 200], accent: [255, 170, 100], snow: [150, 160, 170], rock: [58, 50, 42], rockShade: [36, 30, 26],
-  label: 'rgba(255,236,206,0.94)', labelPark: 'rgba(170,214,160,0.95)', labelHalo: 'rgba(6,8,14,0.85)', labelAttr: 'rgba(255,224,170,0.98)',
-  beacon: 'rgba(255,90,70,0.9)', glow: true,
+  water: [14, 36, 58], waterEdge: [44, 76, 98], canal: [26, 62, 86], canalEdge: [88, 84, 78],
+  lane: [104, 92, 74], laneCase: [24, 28, 36], path: [84, 80, 70],
+  road: [120, 108, 90], roadCase: [22, 26, 34], tram: [255, 226, 180], median: [26, 66, 46],
+  treeDark: [18, 56, 40], treeLite: [50, 108, 76], treeGold: [84, 104, 62], treeShadow: 'rgba(4,10,16,0.3)',
+  forestDark: [12, 44, 32], forestLite: [36, 84, 60],
+  plaza: [78, 76, 76], pocket: [28, 76, 54], pocketEdge: [20, 58, 42], orchard: [30, 70, 50], allot: [[28, 64, 46], [58, 60, 46], [24, 58, 42], [66, 62, 48]],
+  awning: [[200, 132, 96], [214, 180, 120], [206, 204, 196], [120, 156, 144], [190, 146, 110]],
+  shadow: 'rgb(2,6,14)', shadowAlpha: 0.34,
+  mats: null, // night faces come from the moonlit window patterns below
+  glass: [255, 214, 150], sill: [200, 204, 214],
+  terrace: [[44, 104, 72], [34, 84, 60]], terraceRim: [140, 146, 150],
+  roofs: [[40, 96, 68], [44, 56, 82], [116, 124, 136], [116, 76, 64]], // planted, solar, pale roof garden, tile: as by day, moonlit
+  roofGarden: [56, 122, 84], pv: [28, 40, 66], pvLine: [96, 126, 164], roofRidge: [140, 96, 80],
+  podFace: [92, 92, 100], podShade: [62, 64, 74], podRoof: [40, 96, 68],
+  bridge2: [170, 176, 186], bridgeShade: [70, 74, 86], bridgeGreen: [50, 110, 76],
+  glassDome: [150, 196, 190], glassHi: [255, 232, 190], accent: [255, 178, 110], snow: [170, 182, 196], rock: [82, 78, 76], rockShade: [56, 54, 56],
+  label: 'rgba(240,236,224,0.95)', labelPark: 'rgba(170,220,176,0.96)', labelHalo: 'rgba(8,12,20,0.85)', labelAttr: 'rgba(255,226,180,0.98)',
+  beacon: 'rgba(255,120,90,0.85)', glow: true,
 };
 export const THEMES = { day: DAY, night: NIGHT };
 const themeOf = (t) => (t === 'night' ? NIGHT : DAY);
 
 // ---------------------------------------------------------------- base layers
-
-export function createBaseLayers({ synthetic }) {
-  if (synthetic) return { layers: {}, defaultLayer: null };
-  const esri = L.tileLayer(
-    'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-    {
-      maxZoom: 19, maxNativeZoom: 18, className: 'base-satellite',
-      attribution: 'Imagery &copy; <a href="https://www.esri.com/">Esri</a>, Maxar, Earthstar Geographics, and the GIS User Community',
-    },
-  );
-  const dark = L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
-    maxZoom: 20, subdomains: 'abcd', className: 'base-dark',
-    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>',
-  });
-  const topo = L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', {
-    maxZoom: 17, subdomains: 'abc', className: 'base-topo',
-    attribution: 'Map data &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors, SRTM | Style &copy; <a href="https://opentopomap.org">OpenTopoMap</a> (CC-BY-SA)',
-  });
-  return { layers: { Satellite: esri, Dark: dark, Topographic: topo }, defaultLayer: esri };
-}
 
 export function ensurePanes(map) {
   const mk = (name, z, pointer = false) => {
@@ -338,7 +324,7 @@ function crispAlpha(ctx, n = 3, grow = false) {
 
 // Shaded relief of a TerrainGrid, used in synthetic mode instead of tiles. Rendered at up to
 // 3x grid resolution with bilinear elevation, so the coastline is a curve, not a staircase.
-export function hillshadeCanvas(grid, theme = 'day') {
+export function hillshadeCanvas(grid, theme = 'day', { waterOnly = false } = {}) {
   const P = themeOf(theme);
   const { w, h, elev, water, cellSizeM } = grid;
   let F = 3;
@@ -368,6 +354,11 @@ export function hillshadeCanvas(grid, theme = 'day') {
         if (wv < 0.72) col = mix(col, P.shallows, (0.72 - wv) / 0.22 * 0.9);
         const n = fbm(X * 0.02, Y * 0.02, 5, 2) - 0.5;
         col = [col[0] + n * 10, col[1] + n * 10, col[2] + n * 8];
+      } else if (waterOnly) {
+        // over the relief base map only the engine's own water is drawn (sea and the lakes it
+        // found), with a soft shore, so the city and the map agree on where the water is
+        if (wv > 0.24) { const sn = P.sand; d[o] = sn[0]; d[o + 1] = sn[1]; d[o + 2] = sn[2]; d[o + 3] = 255 * Math.min(1, (wv - 0.24) / 0.2) * 0.9; }
+        continue;
       } else {
         const ex = ((e10 - e00) * (1 - ty) + (e11 - e01) * ty) / cs;
         const ey = ((e01 - e00) * (1 - tx) + (e11 - e10) * tx) / cs;
@@ -392,9 +383,9 @@ export function hillshadeCanvas(grid, theme = 'day') {
 }
 
 export class TerrainOverlay {
-  constructor(map, grid, theme = 'day') { this.map = map; this.grid = grid; this.theme = theme; this.url = null; this.overlay = null; }
+  constructor(map, grid, theme = 'day', { waterOnly = false } = {}) { this.map = map; this.grid = grid; this.theme = theme; this.url = null; this.overlay = null; this.opts = { waterOnly }; }
   async add() {
-    this.url = await canvasToObjectURL(hillshadeCanvas(this.grid, this.theme));
+    this.url = await canvasToObjectURL(hillshadeCanvas(this.grid, this.theme, this.opts));
     this.overlay = L.imageOverlay(this.url, gridBounds(this.grid), { pane: 'terrainPane', interactive: false, className: 'terrain-overlay' });
     this.overlay.addTo(this.map);
     return this;
@@ -402,7 +393,7 @@ export class TerrainOverlay {
   async setTheme(theme) {
     if (theme === this.theme) return;
     this.theme = theme;
-    const url = await canvasToObjectURL(hillshadeCanvas(this.grid, theme));
+    const url = await canvasToObjectURL(hillshadeCanvas(this.grid, theme, this.opts));
     if (!this.overlay) { revoke(url); return; }
     this.overlay.setUrl(url);
     revoke(this.url); this.url = url;
@@ -418,11 +409,12 @@ export class TerrainOverlay {
 // One generated city (one cluster). Owns its overview overlays and the
 // per-city caches the detail layer needs.
 export class CityView {
-  constructor(map, { grid, result, sqftPerPerson = 4500, platefM2 = 2322.6, index = 0, theme = 'day', synthetic = false }) {
+  constructor(map, { grid, result, sqftPerPerson = 4500, platefM2 = 2322.6, peoplePerHousehold = 2.5, index = 0, theme = 'day', synthetic = false }) {
+    this.peoplePerHousehold = peoplePerHousehold;
     this.map = map; this.grid = grid; this.result = result;
     this.sqftPerPerson = sqftPerPerson; this.platefM2 = platefM2; this.index = index;
     this.theme = theme === 'night' ? 'night' : 'day'; this.synthetic = synthetic;
-    this.urls = []; this.overlays = []; this.opacity = 1;
+    this.raster = null; this.rasterFar = null; this.opacity = 1;
     this.angle = null; this.ground = null; this.roadBoxes = null;
     this.bounds = gridBounds(grid);
     this.maxFloors = Math.max(1, result.stats?.total?.maxFloors || 200);
@@ -441,35 +433,51 @@ export class CityView {
     return this;
   }
 
+  // The overview raster (roofs, gardens, parks at grid resolution) is kept as two canvases and
+  // drawn by the detail layer with smoothing, so it is soft at every zoom: `raster` at grid
+  // resolution, and `rasterFar`, a pre-smoothed third-size copy for when a cell is smaller than
+  // a screen pixel (so the weave reads as a tone, not as speckle).
   async _makeOverlays() {
-    // The raster of roofs, gardens and parks is an image overlay; the city's edge and its
-    // roads are drawn on the detail canvas at screen resolution (DetailLayer._drawOverview),
-    // so they stay crisp and legible at every overview zoom.
-    // From orbit, where a grid cell is smaller than a screen pixel, a second, smoothed copy is
-    // shown instead, so the weave of roofs and gardens reads as a tone, not as speckle.
     const city = this.drawCityCanvas();
     const { w, h } = this.result;
     const far = makeCanvas(Math.ceil(w / 3), Math.ceil(h / 3)), fx = far.getContext('2d');
     fx.imageSmoothingEnabled = true; fx.imageSmoothingQuality = 'high';
     fx.drawImage(city, 0, 0, far.width, far.height);
-    const [u1, u2] = await Promise.all([canvasToObjectURL(city), canvasToObjectURL(far)]);
-    if (this.overlays.length) {
-      this.overlays[0].setUrl(u1); this.overlays[1].setUrl(u2);
-      for (const u of this.urls) revoke(u);
-      this.urls = [u1, u2];
-      return;
+    this.raster = city; this.rasterFar = far;
+    // A backstop under the canvas: the smoothed copy as an image overlay, always there, so that
+    // while the canvas is being scaled through a zoom-out (and no longer reaches the edges of
+    // the view) the land inside the city still shows the city, never the bare base map.
+    const url = await canvasToObjectURL(far);
+    if (this.backstop) { this.backstop.setUrl(url); revoke(this.backUrl); }
+    else { this.backstop = L.imageOverlay(url, this.bounds, { pane: 'cityPane', interactive: false, className: 'city-backstop' }); this.backstop.addTo(this.map); }
+    this.backUrl = url;
+  }
+
+  // The terrain's own shading at grid resolution, as light and dark veils (white or black with
+  // alpha), laid over the city's ground at every zoom so ridges and valleys read through it.
+  drawShadeCanvas() {
+    const { w, h, kind } = this.result, g = this.grid, elev = g.elev;
+    const c = makeCanvas(w, h), ctx = c.getContext('2d');
+    const img = ctx.createImageData(w, h), d = img.data;
+    const lx = -0.62, ly = -0.5, lz = 0.6, K = RC.reliefInCity;
+    const E = (x, y) => { const v = elev[Math.max(0, Math.min(h - 1, y)) * w + Math.max(0, Math.min(w - 1, x))]; return v === v ? v : 0; };
+    for (let y = 0; y < h; y++) {
+      const cs = g.cellSizeM[y] || 100, zf = 3 * Math.pow(Math.max(1, cs / 250), 0.8) / (2 * cs);
+      for (let x = 0; x < w; x++) {
+        const i = y * w + x;
+        if (!kind[i] || kind[i] === 4) continue;
+        const nx = -(E(x + 1, y) - E(x - 1, y)) * zf, ny = -(E(x, y + 1) - E(x, y - 1)) * zf;
+        const sh = (nx * lx + ny * ly + lz) / Math.hypot(nx, ny, 1) - lz; // 0 on level ground
+        const o = i * 4, v = sh > 0 ? 255 : 0;
+        d[o] = d[o + 1] = d[o + 2] = v; d[o + 3] = Math.min(150, Math.abs(sh) * 420 * K);
+      }
     }
-    this.urls.push(u1, u2);
-    const opts = { pane: 'cityPane', interactive: false, opacity: this.opacity };
-    this.overlays = [
-      L.imageOverlay(u1, this.bounds, { ...opts, className: 'city-overlay' }),
-      L.imageOverlay(u2, this.bounds, { ...opts, className: 'city-overlay city-overlay--far' }),
-    ];
-    for (const o of this.overlays) o.addTo(this.map);
-    this.setOverviewVisible(this._ovVisible !== false, this._ovScale);
+    ctx.putImageData(img, 0, 0);
+    return c;
   }
 
   _makeDetailCanvases() {
+    this.shade = this.drawShadeCanvas();
     this.ground = this.drawGroundCanvas();
     this.parks = this.drawParkCanvas();
     this.near = this.drawNearWaterCanvas();
@@ -482,25 +490,19 @@ export class CityView {
     if (theme === this.theme) return;
     this.theme = theme;
     this._makeDetailCanvases();
-    if (this.overlays.length) await this._makeOverlays();
+    await this._makeOverlays();
   }
 
   remove() {
-    for (const o of this.overlays) this.map.removeLayer(o);
-    for (const u of this.urls) revoke(u);
-    this.overlays = []; this.urls = [];
+    this.raster = this.rasterFar = null;
+    if (this.backstop) { this.map.removeLayer(this.backstop); revoke(this.backUrl); this.backstop = null; }
     this.ground = this.parks = this.near = this.glow = this.waterMask = null;
     // drop the per-city caches so a re-grow does not keep the old city's memory alive
     this._edge = null; this.chunks = null; this.angle = null; this.roadMask = null; this.roadBoxes = null; this.canals = null; this.roads = null; this._warp = null;
   }
 
-  setOpacity(o) { this.opacity = o; for (const ov of this.overlays) ov.setOpacity(o); }
-  // v: overview on or off; s: screen px per grid cell (picks the smoothed copy from orbit)
-  setOverviewVisible(v, s = 2) {
-    this._ovVisible = v; this._ovScale = s;
-    const far = s < 1.3;
-    this.overlays.forEach((ov, k) => { const el = ov.getElement(); if (el) el.style.visibility = v && (k === 1) === far ? '' : 'hidden'; });
-  }
+  setOpacity(o) { this.opacity = o; } // (the detail layer's canvas carries the opacity)
+  setOverviewVisible() {}            // (kept for callers; the overview is drawn on the canvas now)
 
   // The city's outline as grid-edge segments [x1, y1, x2, y2, ...]: every side of a claimed
   // cell that faces open land or water. Built once per city.
@@ -592,12 +594,12 @@ export class CityView {
         const hv = hash2(x, y, 7);
         const speck = 0.3 + 0.7 * hv * hv;
         const fl = flow ? Math.min(1, Math.log10(1 + flow[i]) / 3.2) : 0.5;
-        const I = (0.12 + 0.88 * Math.pow(t, 1.7)) * (0.45 + 0.35 * speck + 0.45 * fl * fl) * Math.min(1, 0.6 + 0.4 * (towers[i] || 0));
+        const I = 0.62 * (0.12 + 0.88 * Math.pow(t, 1.7)) * (0.45 + 0.35 * speck + 0.45 * fl * fl) * Math.min(1, 0.6 + 0.4 * (towers[i] || 0));
         const [r, g, b] = ramp(0.12 + 0.88 * t * (0.85 + 0.15 * speck));
         d[o] = Math.min(255, r * I * 1.15); d[o + 1] = Math.min(255, g * I * 1.1); d[o + 2] = b * I; d[o + 3] = 255;
       } else if (k === 2 || k === 5) {
         const v = 0.8 + 0.2 * hash2(x, y, 3);
-        d[o] = 18 * v; d[o + 1] = (k === 5 ? 54 : 62) * v; d[o + 2] = 40 * v; d[o + 3] = 230;
+        d[o] = 14 * v; d[o + 1] = (k === 5 ? 66 : 78) * v; d[o + 2] = 50 * v; d[o + 3] = 230; // parks: dark green, readable
       } else if (k === 3) {
         d[o] = 46; d[o + 1] = 150; d[o + 2] = 146; d[o + 3] = 230;
       } else if (k === 4) {
@@ -610,9 +612,9 @@ export class CityView {
     const octx = out.getContext('2d');
     octx.imageSmoothingEnabled = true; octx.imageSmoothingQuality = 'high';
     const wide = softBlur(base, 10), mid = softBlur(base, 3.5);
-    octx.globalAlpha = 0.5; octx.drawImage(wide, 0, 0, w, h);
+    octx.globalAlpha = 0.22; octx.drawImage(wide, 0, 0, w, h); // dark skies: little spill
     octx.globalCompositeOperation = 'lighter';
-    octx.globalAlpha = 0.35; octx.drawImage(mid, 0, 0, w, h);
+    octx.globalAlpha = 0.2; octx.drawImage(mid, 0, 0, w, h);
     octx.globalAlpha = 1; octx.drawImage(base, 0, 0);
     return out;
   }
@@ -879,6 +881,8 @@ export class CityView {
   // Tower record (TREC floats): gx, gy, angle, halfU m, halfV m, floors, type, podium half m,
   //   podium floors, seed, material (0 limestone, 1 timber, 2 white), roof (0 green, 1 PV, 2 white garden, 3 tile)
   //   type 0 = terraced tower, 1 = slender tower on a garden podium, 2 = low slab, 3 = round tower
+  //   then block x, block y, slot in the block (-1 = a wing of the building before it) and the
+  //   grid cell it stands in: (block x, block y, slot) is the building's stable id
   // Open record (OREC floats): gx, gy, angle, half m, type, seed
   //   type 0 = paved square, 1 = pocket park, 2 = orchard, 3 = allotments, 4 = garden court
   // Bridge record (BREC floats): gx1, gy1, gx2, gy2, floors (deck height)
@@ -903,6 +907,17 @@ export class CityView {
     const T = [], O = [], B = [], LN = [], SQ = [];
     const mask = this.roadMask, mf = this.maskF, mW = this.maskW, mH = this.maskH;
     const pc = this.pc, CHB = this.CHB;
+    // Boulevards, avenues, streets and canals near this chunk, as segments [x1, y1, x2, y2, half width m]:
+    // no building may stand on one (tested exactly, by distance, for every slot).
+    const segs = [];
+    {
+      const cs = this.chunkSpan, bx0 = cx * cs - 1.5, by0 = cy * cs - 1.5, bx1 = (cx + 1) * cs + 1.5, by1 = (cy + 1) * cs + 1.5;
+      const add = (p, half) => { for (let j = 0; j + 3 < p.length; j += 2) { if (Math.max(p[j], p[j + 2]) < bx0 || Math.min(p[j], p[j + 2]) > bx1 || Math.max(p[j + 1], p[j + 3]) < by0 || Math.min(p[j + 1], p[j + 3]) > by1) continue; segs.push(p[j], p[j + 1], p[j + 2], p[j + 3], half); } };
+      const rb = this.roadBoxes, rw = RC.roadWidthsM;
+      (this.roads || []).forEach((rd, k) => { if (rb[k * 4 + 2] < bx0 || rb[k * 4] > bx1 || rb[k * 4 + 3] < by0 || rb[k * 4 + 1] > by1) return; add(rd.pts, rw[rd.rank] / 2); });
+      for (const cn of this.canals || []) { if (cn.box[2] < bx0 || cn.box[0] > bx1 || cn.box[3] < by0 || cn.box[1] > by1) continue; add(cn.pts, 12); }
+    }
+    const segNear = new Float32Array(5 * 64);
     const midY = Math.max(0, Math.min(h - 1, Math.floor((cy + 0.5) * this.chunkSpan)));
     const cellM = g.cellSizeM[midY];
     const kindAt = (x, y) => (x < 0 || y < 0 || x >= w || y >= h ? 0 : kind[(y | 0) * w + (x | 0)]);
@@ -945,7 +960,7 @@ export class CityView {
             else if (km === 2 || km === 3 || km === 5) type = he < 0.5 ? 2 : -1;
             if (type >= 0) {
               const nseg = Math.max(2, Math.min(7, Math.ceil(len / 0.34)));
-              const bow = (hash2(bx * 5 + (t % 5), by * 5 + ((t / 5) | 0), 312) - 0.5) * 0.09 * len;
+              const bow = (hash2(bx * 5 + (t % 5), by * 5 + ((t / 5) | 0), 312) - 0.5) * 0.06 * len;
               LN.push(type, nseg + 1);
               for (let q = 0; q <= nseg; q++) {
                 const u = q / nseg, bo = bow * Math.sin(Math.PI * u);
@@ -969,23 +984,27 @@ export class CityView {
         gcx /= 6 * area; gcy /= 6 * area;
         area = Math.abs(area);
         // ---- how many towers this block holds: the engine's towers per cell, summed over the block
-        let E = 0, gfS = 0, urb = 0, FS = 0;
+        let E = 0, gfS = 0, urb = 0, FS = 0, TF = 0; // TF: tower-floors the engine counts in this block
         {
           let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
           for (let k = 0; k < n; k++) { if (X[k] < x0) x0 = X[k]; if (X[k] > x1) x1 = X[k]; if (Y[k] < y0) y0 = Y[k]; if (Y[k] > y1) y1 = Y[k]; }
-          const NS = 6, dx = (x1 - x0) / NS, dy = (y1 - y0) / NS;
-          for (let a = 0; a < NS; a++) for (let b = 0; b < NS; b++) {
-            const qx = x0 + (a + 0.5) * dx, qy = y0 + (b + 0.5) * dy;
-            let inside = true;
-            for (let k = 0; k < np && inside; k++) { const sd = plN[k] * qx + plM[k] * qy - plD[k], sc = plN[k] * gcx + plM[k] * gcy - plD[k]; if (sd * sc < 0) inside = false; }
-            if (!inside || qx < 0 || qy < 0 || qx >= w || qy >= h) continue;
+          // Sample points sit on a fixed sub-grid of the cells (K x K per cell), and every point
+          // falls in exactly one block, so the blocks' totals add up to the cells' totals exactly.
+          const K = this.subK || (this.subK = Math.max(1, Math.min(8, Math.round(4 / pc)))), wgt = 1 / (K * K);
+          const ix0 = Math.ceil(x0 * K - 0.5), ix1 = Math.floor(x1 * K - 0.5), iy0 = Math.ceil(y0 * K - 0.5), iy1 = Math.floor(y1 * K - 0.5);
+          for (let iy = iy0; iy <= iy1; iy++) for (let ix = ix0; ix <= ix1; ix++) {
+            const qx = (ix + 0.5) / K, qy = (iy + 0.5) / K;
+            if (qx < 0 || qy < 0 || qx >= w || qy >= h) continue;
             const i = (qy | 0) * w + (qx | 0);
             if (kind[i] !== 1) continue;
-            E += towers[i] * dx * dy; urb += dx * dy;
-            gfS += (gfA ? gfA[i] / 255 : 0.12) * dx * dy; FS += floors[i] * dx * dy;
+            let inside = true;
+            for (let k = 0; k < np && inside; k++) { const sd = plN[k] * qx + plM[k] * qy - plD[k], sc = plN[k] * gcx + plM[k] * gcy - plD[k]; if (sd * sc < 0) inside = false; }
+            if (!inside) continue;
+            E += towers[i] * wgt; urb += wgt; TF += towers[i] * floors[i] * wgt;
+            gfS += (gfA ? gfA[i] / 255 : 0.12) * wgt; FS += floors[i] * wgt;
           }
         }
-        if (urb < 0.04 * area) continue;
+        if (!(E > 0)) continue;
         const gf = gfS / urb, Fm = FS / urb;
         let N = Math.floor(E);
         if (hash2(bx, by, 21) < E - N) N++;
@@ -994,7 +1013,7 @@ export class CityView {
         const greenType = (hs) => (edge ? (hs < 0.6 ? 2 : 3) : 1);
         // Slots on a grid aligned with the block's longest side; spare slots become pocket
         // parks (the greenFrac share), squares and courts.
-        let slots = Math.max(1, N + (N >= 3 ? 1 : 0), Math.round(N / Math.max(0.4, 1 - gf - 0.07)));
+        let slots = Math.max(1, N + (N >= 2 ? 1 : 0), Math.round(N / Math.max(0.4, 1 - gf - 0.07))); // always one slot left open
         slots = Math.min(slots, 160);
         const nGreen = Math.min(slots - N, Math.max(gf > 0.03 ? 1 : 0, Math.round(gf * slots)));
         const ca = Math.cos(ang), sa = Math.sin(ang);
@@ -1004,8 +1023,32 @@ export class CityView {
         const reach = Math.sqrt(area) * 1.6;
         const sgn = [];
         for (let k = 0; k < np; k++) sgn[k] = plN[k] * gcx + plM[k] * gcy - plD[k] <= 0 ? 1 : -1;
-        for (let it = 0; it < 12; it++) {
-          marg = (8 + 0.34 * p * cellM) / cellM; // half a lane, a verge, and half a building
+        // does a boulevard, an avenue or a canal cross this block? Then slots on it do not count,
+        // and the block packs its buildings a little closer beside it instead of losing them
+        // the road and canal segments that pass this block
+        let nNear = 0;
+        {
+          let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+          for (let k = 0; k < n; k++) { if (X[k] < x0) x0 = X[k]; if (X[k] > x1) x1 = X[k]; if (Y[k] < y0) y0 = Y[k]; if (Y[k] > y1) y1 = Y[k]; }
+          x0 -= 0.4; y0 -= 0.4; x1 += 0.4; y1 += 0.4;
+          for (let q = 0; q < segs.length && nNear < 64; q += 5) {
+            if (Math.max(segs[q], segs[q + 2]) < x0 || Math.min(segs[q], segs[q + 2]) > x1 || Math.max(segs[q + 1], segs[q + 3]) < y0 || Math.min(segs[q + 1], segs[q + 3]) > y1) continue;
+            segNear.set(segs.slice(q, q + 5), nNear * 5); nNear++;
+          }
+        }
+        const crossed = nNear > 0;
+        // is a building of half-width rM (metres) at (qx, qy) clear of every road and canal?
+        const onMask = (qx, qy, rM) => {
+          const wx = warpX(qx, qy), wy = warpY(qx, qy);
+          for (let q = 0; q < nNear; q++) {
+            const ax = segNear[q * 5], ay = segNear[q * 5 + 1], ex = segNear[q * 5 + 2] - ax, ey = segNear[q * 5 + 3] - ay;
+            const l2 = ex * ex + ey * ey, tt = l2 > 0 ? Math.max(0, Math.min(1, ((wx - ax) * ex + (wy - ay) * ey) / l2)) : 0;
+            if (Math.hypot(wx - ax - ex * tt, wy - ay - ey * tt) * cellM < segNear[q * 5 + 4] + rM + 3) return true;
+          }
+          return false;
+        };
+        for (let it = 0; it < 22; it++) {
+          marg = (13 + 0.5 * p * cellM) / cellM; // half a lane and its bow, a verge, and the widest half-building (corner to corner)
           const R = Math.ceil(reach / p);
           nc = 0;
           for (let iv = -R; iv < R && nc < 500; iv++) for (let iu = -R; iu < R && nc < 500; iu++) {
@@ -1015,10 +1058,13 @@ export class CityView {
             for (let k = 0; k < np; k++) if ((plD[k] - plN[k] * qx - plM[k] * qy) * sgn[k] < marg) { ok = false; break; }
             if (!ok || qx < 0 || qy < 0 || qx >= w || qy >= h) continue;
             const i = (qy | 0) * w + (qx | 0);
-            if (kind[i] !== 1) continue;
+            if (kind[i] !== 1 || (crossed && onMask(qx, qy, 0.5 * p * cellM))) continue;
+            // the whole footprint stands on building land: not across a park, water or a recreation ground
+            const rr = 0.5 * p + 0.13; // (its widest reach, plus the slight warp)
+            if (kindAt(qx - rr, qy - rr) !== 1 || kindAt(qx + rr, qy - rr) !== 1 || kindAt(qx - rr, qy + rr) !== 1 || kindAt(qx + rr, qy + rr) !== 1) continue;
             cX[nc] = qx; cY[nc] = qy; cI[nc] = i; cT[nc] = (iv + 64) * 128 + (iu + 64); nc++;
           }
-          if (nc >= slots || p * cellM < 46) break;
+          if (nc >= slots || p * cellM < (nc >= N ? 46 : 22)) break; // every building finds a place, on a tighter grid if it must
           p *= 0.92;
         }
         if (!nc) continue;
@@ -1032,11 +1078,9 @@ export class CityView {
         const nT = Math.min(N, nc), nSlots = Math.min(slots, nc);
         for (let q = 0; q < nc; q++) {
           const k = os[q] % 512, slot = cT[k], i = cI[k];
-          const jx = (hash2(bseed, slot, 31) - 0.5) * 0.14 * p, jy = (hash2(bseed, slot, 32) - 0.5) * 0.14 * p;
+          const jx = (hash2(bseed, slot, 31) - 0.5) * 0.08 * p, jy = (hash2(bseed, slot, 32) - 0.5) * 0.08 * p;
           const ux = cX[k] + jx, uy = cY[k] + jy;
           const gx = warpX(ux, uy), gy = warpY(ux, uy);
-          // nothing stands on a boulevard, an avenue or a canal
-          if (mask) { const mx = Math.floor(gx * mf), my = Math.floor(gy * mf); if (mx >= 0 && my >= 0 && mx < mW && my < mH && mask[my * mW + mx]) continue; }
           const hs = hash2(bseed, slot, 43);
           const F = floors[i];
           if (q >= nT) {
@@ -1049,7 +1093,7 @@ export class CityView {
           // this tower's height: the cell's mean with a right-skewed spread (a few tall among shorter)
           const spread = hvA ? hvA[i] / 255 : 0.35;
           const e = -Math.log(1 - 0.999 * hash2(bseed, slot, 35));
-          const f = Math.max(4, Math.min(MAX_TOWER_FLOORS, F * Math.max(0.3, 1 + spread * 1.15 * (e - 1))));
+          const f = F * Math.max(0.3, 1 + spread * 1.15 * (e - 1)); // scaled to the block's total below
           const hb = hash2(bseed, slot, 34), ht = hash2(bseed, slot, 33);
           let type, hu, hvv, pod = 0, podF = 0, a = ang + (hash2(bseed, slot, 38) - 0.5) * 0.22;
           if (f >= 70) type = ht < 0.62 ? 1 : 0;
@@ -1067,23 +1111,55 @@ export class CityView {
             hu = hvv = 0.5 * PLATE_SIDE_M * (1.0 + 0.2 * hb);
           } else {
             hu = 0.5 * PLATE_SIDE_M * (0.95 + 0.3 * hb); hvv = 0.5 * PLATE_SIDE_M * (0.95 + 0.3 * hash2(bseed, slot, 39));
-            if (ht < 0.1) a += 0.785;
+            if (ht < 0.1) { a += 0.785; hu *= 0.72; hvv *= 0.72; } // set on the diagonal: smaller, so its corners keep their distance
           }
-          hu = Math.min(hu, 0.46 * pitch); hvv = Math.min(hvv, 0.46 * pitch);
-          pod = Math.min(pod, 0.49 * pitch);
+          // Visible ground: the gap to the next building is at least towerGap x height (never under
+          // towerGapMinM, at most towerGapMaxShare of the slot), so tall towers are drawn slender.
+          const gapM = Math.min(RC.towerGapMaxShare * pitch, Math.max(RC.towerGapMinM, RC.towerGap * f * FLOOR_M));
+          const lim = Math.max(0.2 * pitch, 0.5 * (pitch - gapM));
+          hu = Math.min(hu, type === 2 ? Math.max(lim, 0.34 * pitch) : lim); hvv = Math.min(hvv, lim);
+          pod = Math.min(pod, 0.5 * (pitch - RC.towerGapMinM));
           let mat = hash2(bseed, slot, 51) < 0.64 ? dom : Math.floor(hash2(bseed, slot, 52) * 3);
           if (f >= 70 && mat === 1) mat = 2;
           const hr = hash2(bseed, slot, 53);
           const roof = type === 2 ? (hr < 0.42 ? 0 : hr < 0.74 ? 3 : 1) : hr < 0.5 ? 0 : hr < 0.8 ? 1 : 2;
           placedAt.set(slot, T.length / TREC);
-          T.push(gx, gy, a, hu, hvv, f, type, pod, podF, (bseed + slot) >>> 0, mat, roof);
+          T.push(gx, gy, a, hu, hvv, f, type, pod, podF, (bseed + slot) >>> 0, mat, roof, bx, by, slot, i);
           // some low blocks grow a wing and wrap a court (an L in plan)
-          if (type === 2 && hash2(bseed, slot, 54) < 0.5 && pitch > hu * 2.1) {
+          if (type === 2 && hash2(bseed, slot, 54) < 0.5 && hvv * 3.2 < 0.5 * (pitch - RC.towerGapMinM)) { // the wing stays inside the building's own slot
             const sg = hash2(bseed, slot, 55) < 0.5 ? 1 : -1, end = hash2(bseed, slot, 56) < 0.5 ? 1 : -1;
-            const wl = hvv * (1.0 + 0.6 * hash2(bseed, slot, 60)), ww = hvv * 0.9;
+            const wl = hvv * (0.7 + 0.4 * hash2(bseed, slot, 60)), ww = hvv * 0.9;
             const du = end * (hu - ww) / cellM, dv = sg * (hvv + wl) / cellM;
             const cA = Math.cos(a), sA = Math.sin(a);
-            T.push(gx + du * cA - dv * sA, gy + du * sA + dv * cA, a, ww, wl, Math.max(4, f - (hash2(bseed, slot, 62) < 0.4 ? 1 : 0)), 2, 0, 0, (bseed + slot + 7) >>> 0, mat, roof === 1 ? 0 : roof);
+            T.push(gx + du * cA - dv * sA, gy + du * sA + dv * cA, a, ww, wl, f, 2, 0, 0, (bseed + slot + 7) >>> 0, mat, roof === 1 ? 0 : roof, bx, by, -1, i);
+          }
+        }
+        // The block's buildings together hold exactly the tower-floors the engine counts here:
+        // scale the drawn heights to that total (whole floors, 4 to 220), so the people in the
+        // buildings add up to the engine's people. A wing has its building's height.
+        if (placedAt.size) {
+          // one building may stand a third above the tallest cell average, as a landmark; no more
+          const bcap = Math.min(MAX_TOWER_FLOORS, Math.max(12, Math.round(this.maxFloors * 1.35)));
+          let sumF = 0;
+          for (const ti of placedAt.values()) sumF += T[ti * TREC + 5];
+          let want = TF, pool = sumF;
+          for (let pass = 0; pass < 10 && pool > 0; pass++) {
+            const k = want / pool;
+            want = TF; pool = 0;
+            for (const [slot, ti] of placedAt) {
+              const o = ti * TREC;
+              if (T[o + 5] < 0) { want += T[o + 5]; continue; } // already pinned at a limit (stored negative)
+              const v = T[o + 5] * k;
+              if (v <= 4 || v >= bcap) { T[o + 5] = -(v <= 4 ? 4 : bcap); want += T[o + 5]; } else { T[o + 5] = v; pool += v; }
+            }
+            if (Math.abs(want - pool) < 0.01) break;
+          }
+          let carry = 0;
+          for (const [slot, ti] of placedAt) {
+            const o = ti * TREC;
+            const v = Math.abs(T[o + 5]) + carry, fl = Math.max(4, Math.min(bcap, Math.round(v)));
+            carry = v - fl; T[o + 5] = fl;
+            if (ti + 1 < T.length / TREC && T[o + TREC + 14] === -1) T[o + TREC + 5] = fl;
           }
         }
         // sky bridges between some neighboring towers of similar height
@@ -1103,6 +1179,62 @@ export class CityView {
       }
     }
     return { t: Float32Array.from(T), o: Float32Array.from(O), b: Float32Array.from(B), l: Float32Array.from(LN), q: Float32Array.from(SQ), n: T.length / TREC, cellM };
+  }
+
+  // ---- buildings
+  // Everything the building card shows, from the building's record in the chunk cache (the
+  // same record the close-up draws, so the card always matches the picture).
+  //   people = floors x floor plate / the scenario's floor area per person;
+  //   households = people / people per household (in the per-household scenario that is the
+  //   building's floor area / (6,500 sq ft x the allowance for lifts, stairs and structure)).
+  buildingInfo(t, o) {
+    const r = this.result, g = this.grid, w = r.w;
+    const floors = t[o + 5], form = t[o + 6], cell = t[o + 15], seed = t[o + 9];
+    const B = CONFIG.buildings, type = B.types.find((x) => x.form === form) || B.types[0];
+    const floorAreaM2 = floors * this.platefM2;
+    const people = floorAreaM2 / (this.sqftPerPerson * M2_PER_SQFT);
+    const hasWing = o + TREC < t.length && t[o + TREC + 14] === -1;
+    const drawnM2 = (form === 3 ? Math.PI * t[o + 3] * t[o + 3] : 4 * t[o + 3] * t[o + 4]) + (hasWing ? 4 * t[o + TREC + 3] * t[o + TREC + 4] : 0);
+    const x = cell % w, y = (cell / w) | 0;
+    const info = {
+      id: `${t[o + 12]}.${t[o + 13]}.${t[o + 14]}`, type, floors, heightM: floors * FLOOR_M, floorAreaM2, plateM2: this.platefM2,
+      people, households: people / this.peoplePerHousehold, drawnFootprintM2: drawnM2, hasWing,
+      material: B.materials[t[o + 10]] || B.materials[0], roof: B.roofs[t[o + 11]] || B.roofs[0],
+      groundFloor: B.groundFloors[(seed >>> 3) % B.groundFloors.length],
+      gx: t[o], gy: t[o + 1], cell,
+      elev: g.elev[cell], distWater: g.distWater ? g.distWater[cell] : NaN, district: null, park: null,
+      block: { towers: r.towers[cell], floors: r.floors[cell], people: (r.towers[cell] * r.floors[cell] * this.platefM2) / (this.sqftPerPerson * M2_PER_SQFT), cellM: g.cellSizeM[y] },
+    };
+    if (r.districts && r.districts.length) {
+      let bd = Infinity;
+      for (const dd of r.districts) { if (dd.source !== r.owner[cell]) continue; const d2 = (dd.gx - x) ** 2 + (dd.gy - y) ** 2; if (d2 < bd) { bd = d2; info.district = dd.name; } }
+    }
+    // nearest named park, measured to its marker point
+    let pd = Infinity;
+    for (const pk of this.parkList) { const d2 = (pk.gx - x) ** 2 + (pk.gy - y) ** 2; if (d2 < pd) { pd = d2; info.park = { name: pk.name, distM: Math.sqrt(d2) * g.cellSizeM[y] }; } }
+    return info;
+  }
+
+  buildingLatLng(t, o) {
+    const ll = gridToLonLat(this.grid, t[o], t[o + 1]);
+    return L.latLng(ll.lat, ll.lon);
+  }
+
+  // Every building that stands in the cells x0..x1, y0..y1 (inclusive): [{t, o}], wings left out.
+  buildingsInCells(x0, y0, x1, y1) {
+    this.blockSetup();
+    const out = [], w = this.result.w, CS = this.chunkSpan;
+    for (let cy = Math.floor((y0 - 3) / CS); cy <= Math.floor((y1 + 3) / CS); cy++) {
+      for (let cx = Math.floor((x0 - 3) / CS); cx <= Math.floor((x1 + 3) / CS); cx++) {
+        const t = this.getChunk(cx, cy).t;
+        for (let o = 0; o < t.length; o += TREC) {
+          if (t[o + 14] === -1) continue;
+          const x = t[o + 15] % w, y = (t[o + 15] / w) | 0;
+          if (x >= x0 && x <= x1 && y >= y0 && y <= y1) out.push({ t, o });
+        }
+      }
+    }
+    return out;
   }
 
   cellIndexAt(latlng) {
@@ -1156,24 +1288,26 @@ const NC = 8; // night: height classes, so tall clusters glow whiter
 const classOf = (f) => Math.min(NC - 1, (floorsT(f) * NC) | 0);
 const PAT = 60;
 
-// Night facade: dark glass with lit windows. Taller classes get denser, whiter windows.
+// Night facade: the same pale walls by moonlight, with warm light in a minority of windows
+// (about one in six; fewer on the shaded side). No black glass.
 function makeNightFacade(t, side, seed) {
   const c = makeCanvas(PAT, PAT), ctx = c.getContext('2d');
-  const [r, g, b] = ramp(0.2 + 0.8 * t);
-  const base = side ? [8, 9, 16] : [13, 14, 24];
-  const m = side ? 0.02 + 0.12 * t * t : 0.04 + 0.26 * t * t;
-  ctx.fillStyle = rgb(mix(base, [r, g, b], m));
+  const base = side ? [70, 76, 92] : [104, 110, 126];
+  ctx.fillStyle = rgb(mix(base, [150, 156, 170], 0.25 * t));
   ctx.fillRect(0, 0, PAT, PAT);
-  const lit = (side ? 0.14 : 0.24) + 0.46 * t;
-  const warm = ['255,196,128', '255,224,180', '255,170,92', '255,242,222', '210,226,255'];
+  // window bands, unlit: a shade darker than the wall
+  ctx.fillStyle = side ? 'rgba(30,36,52,0.5)' : 'rgba(40,48,68,0.5)';
+  for (let y = 0; y < PAT; y += 3) for (let x = 0; x < PAT; x += 3) ctx.fillRect(x, y, 2, 1);
+  // planted balconies every few floors
+  ctx.fillStyle = side ? 'rgba(30,78,56,0.8)' : 'rgba(44,104,72,0.85)';
+  for (let y = 5; y < PAT; y += 9) for (let x = 0; x < PAT; x += 6) if (hash2(x, y, seed + 11) < 0.45) ctx.fillRect(x, y, 4, 1);
+  const lit = (side ? 0.1 : 0.17) + 0.04 * t;
+  const warm = ['255,196,128', '255,224,180', '255,178,104', '255,236,208'];
   for (let y = 0; y < PAT; y += 3) {
-    const rowLit = hash2(y, side, seed) < 0.72 ? 1 : 0.2; // whole floors lit or dark together
     for (let x = 0; x < PAT; x += 3) {
-      const hv = hash2(x, y, seed + side * 7);
-      if (hv > lit * rowLit) continue;
-      const col = warm[(hash2(x, y, seed + 3) * (t > 0.55 ? 5 : 3)) | 0];
-      const a = (side ? 0.45 : 0.72) + 0.25 * hash2(x, y, seed + 5);
-      ctx.fillStyle = `rgba(${col},${a.toFixed(2)})`;
+      if (hash2(x, y, seed + side * 7) > lit) continue;
+      const col = warm[(hash2(x, y, seed + 3) * warm.length) | 0];
+      ctx.fillStyle = `rgba(${col},${((side ? 0.6 : 0.85) + 0.1 * hash2(x, y, seed + 5)).toFixed(2)})`;
       ctx.fillRect(x, y, 2, 1);
     }
   }
@@ -1212,7 +1346,7 @@ function facadeCanvases() {
 const NIGHT_FLAT = [];
 for (let k = 0; k < NC; k++) {
   const t = k / (NC - 1), c = ramp(0.25 + 0.75 * t);
-  NIGHT_FLAT.push([mixc([16, 17, 26], c, 0.12 + 0.55 * t * t), mixc([9, 10, 18], c, 0.06 + 0.3 * t * t)]);
+  NIGHT_FLAT.push([mixc([100, 106, 122], c, 0.1 + 0.12 * t), mixc([68, 74, 90], c, 0.06 + 0.08 * t)]); // moonlit walls, a little warmer where the towers are tall
 }
 const DAY_FLAT = DAY.mats.map((m) => [rgb(m[0]), rgb(m[1])]);
 
@@ -1465,6 +1599,11 @@ export const DetailLayer = typeof L === 'undefined' ? null : L.Layer.extend({
     map.on('zoomanim', this._onZoomAnim, this);
     map.on('zoom', this._onZoom, this);
     L.DomUtil.addClass(c, 'leaflet-zoom-animated');
+    // a second, empty canvas on top carries the outline of the building under the pointer
+    const hv = this._hover = L.DomUtil.create('canvas', 'detail-canvas detail-hover');
+    hv.setAttribute('aria-hidden', 'true');
+    map.getPane('detailPane').appendChild(hv);
+    this._picks = [];
     this._resize();
     this.redraw();
   },
@@ -1478,7 +1617,8 @@ export const DetailLayer = typeof L === 'undefined' ? null : L.Layer.extend({
     map.off('zoom', this._onZoom, this);
     if (this._raf) cancelAnimationFrame(this._raf);
     L.DomUtil.remove(this._canvas);
-    this._canvas = null;
+    L.DomUtil.remove(this._hover);
+    this._canvas = this._hover = null;
   },
 
   // Long drags run past the pre-drawn margin; refresh before blank edges show.
@@ -1488,19 +1628,18 @@ export const DetailLayer = typeof L === 'undefined' ? null : L.Layer.extend({
     if (Math.abs(o.x - this._drawnAt.x) > this._pad.x * 0.7 || Math.abs(o.y - this._drawnAt.y) > this._pad.y * 0.7) this.redraw();
   },
 
-  // The overview (edge, roads, labels) rides along with zoom animations, scaled like an image
-  // overlay; the close-up is hidden until it can be redrawn at the new zoom.
-  _onZoomStart() {
-    this._zooming = true;
-    if (this._canvas && !(this._drawnZoom < DETAIL_ZOOM)) this._canvas.style.visibility = 'hidden';
-  },
+  // The canvas rides along with zoom animations, scaled like an image overlay, and is redrawn
+  // sharp when the zoom settles, so wheel and pinch zooming never blank the city.
+  _onZoomStart() { this._zooming = true; },
   _onZoomAnim(e) { this._zoomTransform(e.center, e.zoom); },
   _onZoom() { if (this._zooming) this._zoomTransform(this._map.getCenter(), this._map.getZoom()); },
   _zoomTransform(center, zoom) {
-    if (!this._canvas || !this._drawnLL || !(this._drawnZoom < DETAIL_ZOOM)) return;
+    if (!this._canvas || !this._drawnLL) return;
     const scale = this._map.getZoomScale(zoom, this._drawnZoom);
-    if (scale > 6 || scale < 0.16 || zoom >= DETAIL_ZOOM + 0.5) { this._canvas.style.visibility = 'hidden'; return; }
-    L.DomUtil.setTransform(this._canvas, this._map._latLngToNewLayerPoint(this._drawnLL, zoom, center), scale);
+    const hide = scale > 8 || scale < 0.125;
+    this._canvas.style.visibility = hide ? 'hidden' : '';
+    if (this._hover) this._hover.style.visibility = 'hidden';
+    if (!hide) L.DomUtil.setTransform(this._canvas, this._map._latLngToNewLayerPoint(this._drawnLL, zoom, center), scale);
   },
   _onZoomEnd() {
     this._zooming = false;
@@ -1532,6 +1671,8 @@ export const DetailLayer = typeof L === 'undefined' ? null : L.Layer.extend({
       const mc = this[key] || (this[key] = document.createElement('canvas'));
       if (mc.width !== mw || mc.height !== mh) { mc.width = mw; mc.height = mh; }
     }
+    const hvc = this._hover;
+    if (hvc && (hvc.width !== c.width || hvc.height !== c.height)) { hvc.width = c.width; hvc.height = c.height; hvc.style.width = size.x + 'px'; hvc.style.height = size.y + 'px'; }
     this._dpr = dpr; this._pad = pad; this._size = size;
   },
 
@@ -1551,7 +1692,16 @@ export const DetailLayer = typeof L === 'undefined' ? null : L.Layer.extend({
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const zoom = map.getZoom();
     const detail = zoom >= DETAIL_ZOOM;
-    for (const city of this._cities) city.setOverviewVisible(!detail, Math.pow(2, zoom - city.grid.z));
+    // Level of detail changes gradually: tiny massing appears over the overview from
+    // MASSING_ZOOM; from DETAIL_ZOOM the close-up fades in over it (FADE_SPAN zoom levels).
+    const fade = detail ? Math.min(1, 0.2 + 0.8 * (zoom - DETAIL_ZOOM) / FADE_SPAN) : 0;
+    const massA = zoom < MASSING_ZOOM ? 0 : Math.min(1, (zoom - MASSING_ZOOM) / 0.6);
+    L.DomUtil.setPosition(this._hover, topLeft);
+    this._hover.style.visibility = '';
+    this._picks = [];
+    this.setHover(null);
+    // from orbit at night the canvas adds its light to the dark map
+    this._canvas.classList.toggle('detail-canvas--screen', this._theme === 'night' && !detail);
     if (!this._cities.length) { this.lastFrameMs = 0; return; }
     this._drawnAt = map.getPixelBounds().min;
     const origin = this._drawnAt.subtract(pad);
@@ -1560,11 +1710,22 @@ export const DetailLayer = typeof L === 'undefined' ? null : L.Layer.extend({
     for (const city of this._cities) {
       const view = this._cityViewport(city, origin, size, zoom);
       if (!view) continue;
-      if (detail) towerCount += this._drawCityDetail(ctx, city, view, zoom);
-      else this._drawOverview(ctx, city, view, zoom);
+      if (!detail) {
+        this._drawOverview(ctx, city, view, zoom);
+        if (massA > 0 && !detail) this._drawMassing(ctx, city, view, zoom, massA); // (in the fade band the close-up's own small towers take over)
+      }
+      // cross-fade: in the fade band the overview raster lies over the close-up, thinning out
+      if (detail) { towerCount += this._drawCityDetail(ctx, city, view, zoom); if (fade < 1) this._drawRaster(ctx, city, view, 1 - fade); }
       this._collectLabels(city, view, labels, zoom);
     }
     this._drawLabels(ctx, labels, size);
+    // the picked building keeps its outline across redraws
+    if (this.pickedKey) {
+      for (const pk of this._picks) for (let q = 0; q < pk.n; q++) {
+        const t = pk.chunks[pk.ci[q]].t, o = pk.off[q];
+        if (t[o + 14] !== -1 && `${t[o + 12]}.${t[o + 13]}.${t[o + 14]}` === this.pickedKey) { this.setHover({ city: pk.city, t, o, key: this.pickedKey, pk, q }); break; }
+      }
+    }
     this.lastTowerCount = towerCount;
     this.lastFrameMs = performance.now() - t0;
     this.frames++;
@@ -1586,9 +1747,25 @@ export const DetailLayer = typeof L === 'undefined' ? null : L.Layer.extend({
   // The city from orbit, on top of its raster overlay: a crisp edge with a soft shadow, so the
   // city separates from the land at a glance, and the road network with widths in screen
   // pixels, so boulevards read at the whole-city zoom and never turn heavy closer in.
+  _drawRaster(ctx, city, v, alpha = 1) {
+    const { s, ox, oy, x0, y0, x1, y1 } = v;
+    const far = s < 1.3 && city.rasterFar, src = far ? city.rasterFar : city.raster;
+    if (!src || (this._theme === 'night' && alpha >= 1 && city.backstop)) return; // (by night the backstop itself is the overview's light)
+    const k = far ? src.width / city.result.w : 1;
+    const sw = x1 - x0 + 1, sh = y1 - y0 + 1;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    if (this._theme === 'night') ctx.globalCompositeOperation = 'lighter'; // city lights add to the dark map
+    ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(src, x0 * k, y0 * k, sw * k, sh * k, ox + x0 * s, oy + y0 * s, sw * s, sh * s);
+    if (city.shade && this._theme !== 'night') { ctx.globalCompositeOperation = 'source-atop'; ctx.drawImage(city.shade, x0, y0, sw, sh, ox + x0 * s, oy + y0 * s, sw * s, sh * s); }
+    ctx.restore();
+  },
+
   _drawOverview(ctx, city, v, zoom) {
     const P = themeOf(this._theme), day = P === DAY;
     const { s, ox, oy, x0, y0, x1, y1 } = v;
+    this._drawRaster(ctx, city, v);
     const cw = this._canvas.width, chh = this._canvas.height, dpr = this._dpr;
     if (day) {
       const e = city.edgeSegments();
@@ -1632,17 +1809,193 @@ export const DetailLayer = typeof L === 'undefined' ? null : L.Layer.extend({
     }
   },
 
+  // Tiny massing over the overview: a share of each cell's towers as one- to three-pixel
+  // boxes with a shadow, taller ones lighter and larger. Straight from the engine's arrays
+  // (no block layouts are built at these zooms), so it stays cheap over a whole region.
+  _drawMassing(ctx, city, v, zoom, alpha) {
+    if (alpha <= 0.01) return;
+    const P = themeOf(this._theme), day = P === DAY;
+    const { s, ox, oy, x0, y0, x1, y1 } = v;
+    const r = city.result, w = r.w, { kind, floors, towers } = r;
+    const cellM = city.grid.cellSizeM[(y0 + y1) >> 1] || 100, ppm = s / cellM;
+    const share = Math.max(0.1, Math.min(1, Math.pow(ppm / 0.056, 2)));   // all of them by the close-up zoom
+    const base = Math.max(1, Math.min(3.2, PLATE_SIDE_M * ppm * 1.1));
+    const lo = new Path2D(), mid = new Path2D(), hi = new Path2D(), sh = new Path2D();
+    const sizeX = v.size.x, sizeY = v.size.y;
+    for (let y = y0; y <= y1; y++) {
+      const Y0 = oy + y * s;
+      if (Y0 < -s || Y0 > sizeY) continue;
+      for (let x = x0; x <= x1; x++) {
+        const i = y * w + x;
+        if (kind[i] !== 1) continue;
+        const X0 = ox + x * s;
+        if (X0 < -s || X0 > sizeX) continue;
+        const e = towers[i] * share;
+        let n = Math.floor(e); if (hash2(x, y, 141) < e - n) n++;
+        if (!n) continue;
+        const t = floorsT(floors[i]);
+        const target = t > 0.72 ? hi : t > 0.5 ? mid : lo;
+        const sz = base * (0.8 + 0.7 * t), lift = sz * (0.4 + 2.2 * t * t);
+        for (let q = 0; q < n && q < 12; q++) {
+          const px = X0 + hash2(i, q, 142) * s, py = Y0 + hash2(i, q, 143) * s;
+          target.rect(px - sz / 2, py - sz / 2 - lift, sz, sz + lift);
+          sh.rect(px - sz / 2 + 0.6, py - sz / 2 + 0.5, sz + lift * 0.9, sz * 0.9);
+        }
+      }
+    }
+    ctx.save();
+    ctx.globalAlpha = alpha * (day ? 0.2 : 0.4); ctx.fillStyle = P.shadow; ctx.fill(sh);
+    ctx.globalAlpha = alpha * (day ? 0.95 : 0.9);
+    if (day) { ctx.fillStyle = rgb(mix(P.ovStone, [206, 186, 150], 0.5)); ctx.fill(lo); ctx.fillStyle = rgb(mix(P.ovStone, P.ovWhite, 0.55)); ctx.fill(mid); ctx.fillStyle = rgb(P.ovWhite); ctx.fill(hi); }
+    else { ctx.globalCompositeOperation = 'lighter'; ctx.fillStyle = 'rgb(150,84,30)'; ctx.fill(lo); ctx.fillStyle = 'rgb(226,150,70)'; ctx.fill(mid); ctx.fillStyle = 'rgb(255,232,190)'; ctx.fill(hi); }
+    ctx.restore();
+  },
+
+  // ---- picking: one building under a point of the map container
+  // Returns { city, t (the chunk's tower records), o (offset of the building's record) } or null.
+  buildingAt(pt) {
+    if (!this._picks || !this._picks.length || this._zooming) return null;
+    // the canvas may have been panned since it was drawn
+    const now = this._map.getPixelBounds().min;
+    const px = pt.x + this._pad.x + (now.x - this._drawnAt.x), py = pt.y + this._pad.y + (now.y - this._drawnAt.y);
+    let best = null, by = -Infinity;
+    for (const pk of this._picks) {
+      for (let q = 0; q < pk.n; q++) {
+        const r = Math.max(3, pk.r[q] * 1.08), X = pk.x[q], Y = pk.y[q];
+        if (px < X - r || px > X + r || py > Y + r * 0.9 || py < Y - pk.h[q] - r * 0.9) continue;
+        if (Y > by) { by = Y; best = { pk, q }; }
+      }
+    }
+    if (!best) return null;
+    const { pk, q } = best;
+    const t = pk.chunks[pk.ci[q]].t;
+    let o = pk.off[q];
+    if (t[o + 14] === -1) o -= TREC; // a wing: its building is the record before it
+    return { city: pk.city, t, o, key: `${t[o + 12]}.${t[o + 13]}.${t[o + 14]}`, sx: pk.x[q] - this._pad.x, sy: pk.y[q] - this._pad.y, pk, q };
+  },
+
+  // Outline of the picked building (and its wing) on the hover canvas; null clears it.
+  setHover(hit) {
+    const key = hit ? hit.key : null;
+    if (key === this._hoverKey) return;
+    this._hoverKey = key;
+    const c = this._hover;
+    if (!c) return;
+    const hx = c.getContext('2d');
+    hx.setTransform(1, 0, 0, 1, 0, 0); hx.clearRect(0, 0, c.width, c.height);
+    if (!hit) return;
+    hx.setTransform(this._dpr, 0, 0, this._dpr, 0, 0);
+    const P = themeOf(this._theme), day = P === DAY;
+    const { pk } = hit;
+    hx.lineJoin = 'round';
+    for (let q = 0; q < pk.n; q++) {
+      const t = pk.chunks[pk.ci[q]].t, o = pk.off[q];
+      const mine = t === hit.t && (o === hit.o || (o === hit.o + TREC && t[o + 14] === -1));
+      if (!mine) continue;
+      const ppm = pk.r[q] / Math.max(t[o + 3], t[o + 4], t[o + 7], 1e-6);
+      const hu = t[o + 3] * ppm, hv = t[o + 4] * ppm, ca = Math.cos(t[o + 2]), sa = Math.sin(t[o + 2]), X = pk.x[q], Y = pk.y[q], H = pk.h[q];
+      const path = new Path2D();
+      if (t[o + 6] === 3) { path.ellipse(X, Y - H, hu, hu, 0, 0, TAU); path.moveTo(X - hu, Y - H); path.lineTo(X - hu, Y); path.arc(X, Y, hu, Math.PI, 0, true); path.lineTo(X + hu, Y - H); }
+      else {
+        const cs = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([u, v2]) => [X + u * hu * ca - v2 * hv * sa, Y + u * hu * sa + v2 * hv * ca]);
+        path.moveTo(cs[0][0], cs[0][1] - H); for (let k = 1; k < 4; k++) path.lineTo(cs[k][0], cs[k][1] - H); path.closePath();
+        for (const cpt of cs) { path.moveTo(cpt[0], cpt[1] - H); path.lineTo(cpt[0], cpt[1]); }
+        path.moveTo(cs[0][0], cs[0][1]); for (let k = 1; k < 4; k++) path.lineTo(cs[k][0], cs[k][1]); path.closePath();
+      }
+      hx.strokeStyle = day ? 'rgba(255,255,255,0.95)' : 'rgba(10,12,18,0.9)'; hx.lineWidth = 4.5; hx.stroke(path);
+      hx.strokeStyle = day ? '#c2571f' : '#ffd591'; hx.lineWidth = 2; hx.stroke(path);
+    }
+  },
+
+  // Street level (zoom 16.5 and closer): doorsteps and garden paths at each building, benches
+  // on the squares, and a few people, bicycles and delivery robots along the lanes. All of it
+  // is placed by rule from the building and lane seeds: an illustration, not a count.
+  _drawStreetLife(ctx, city, v, zoom, P, laneList, sqList, buf, nT, pxPerM) {
+    const day = P === DAY;
+    const { s, ox, oy, size } = v;
+    const m = pxPerM; // px per metre: about 0.5 at zoom 16, 2 at 18, 4 at 19
+    const k = Math.min(1, (zoom - 16.5) / 0.75); // fades in
+    if (k <= 0) return;
+    // doorsteps and paths
+    const apron = new Path2D(), walk = new Path2D();
+    for (let q = 0; q < nT; q++) {
+      const X = buf.x[q], Y = buf.y[q];
+      if (X < -40 || Y < -40 || X > size.x + 40 || Y > size.y + 40) continue;
+      const hs = buf.seed[q], side = hs & 1 ? 1 : -1, hv = buf.hv[q], ca = buf.ca[q], sa = buf.sa[q];
+      const dx = -sa * side, dy = ca * side;                   // out of the long face
+      const ax = X + dx * (hv + 2.2 * m), ay = Y + dy * (hv + 2.2 * m);
+      apron.moveTo(ax + 3.2 * m, ay); apron.ellipse(ax, ay, 3.2 * m, 2.4 * m, Math.atan2(dy, dx), 0, TAU);
+      const L1 = (9 + (hs % 9)) * m, bend = (((hs >> 4) % 7) - 3) * 1.2 * m;
+      walk.moveTo(ax, ay); walk.quadraticCurveTo(ax + dx * L1 * 0.5 + ca * bend, ay + dy * L1 * 0.5 + sa * bend, ax + dx * L1, ay + dy * L1);
+    }
+    ctx.save();
+    ctx.globalAlpha = k;
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = rgba(P.path, 0.95); ctx.lineWidth = Math.max(0.8, 1.6 * m); ctx.stroke(walk);
+    ctx.fillStyle = rgb(P.plaza); ctx.fill(apron);
+    // benches around the squares
+    const bench = new Path2D();
+    for (let q = 0; q < sqList.length; q += 4) {
+      const X = sqList[q], Y = sqList[q + 1], R = sqList[q + 2], sd = sqList[q + 3];
+      for (let b = 0; b < 3; b++) { const a = hash2(sd, b, 151) * TAU, bx = X + Math.cos(a) * R * 0.72, by = Y + Math.sin(a) * R * 0.66; bench.rect(bx - 1.3 * m, by - 0.4 * m, 2.6 * m, 0.8 * m); }
+    }
+    ctx.fillStyle = day ? 'rgb(150,112,78)' : 'rgb(96,78,60)'; ctx.fill(bench);
+    // people, bicycles, robots along the lanes and on the squares
+    const body = P.awning.map(() => new Path2D()), head = new Path2D(), shade = new Path2D(), bike = new Path2D(), bot = new Path2D(), botLight = new Path2D();
+    const pr = Math.max(1, 0.8 * m); // drawn about twice life size, so a person is still a figure at zoom 17
+    const person = (x, y, c) => {
+      if (x < -5 || y < -5 || x > size.x + 5 || y > size.y + 5) return;
+      shade.moveTo(x + pr * 1.9, y + pr * 0.5); shade.ellipse(x + pr * 0.8, y + pr * 0.5, pr * 1.3, pr * 0.55, 0, 0, TAU);
+      const b = body[c % body.length]; b.moveTo(x + pr, y - pr * 0.6); b.ellipse(x, y - pr * 0.6, pr * 0.8, pr * 1.25, 0, 0, TAU);
+      head.moveTo(x + pr * 0.55, y - pr * 2.1); head.arc(x, y - pr * 2.1, pr * 0.55, 0, TAU);
+    };
+    const gap = Math.max(10, 34 * m);
+    for (let q = 0; q < laneList.length; q += 3) {
+      const ln = laneList[q].l, base = laneList[q + 1], np = laneList[q + 2];
+      let px = ox + ln[base] * s, py = oy + ln[base + 1] * s, acc = gap * hash2(base, 3, 152), t = 0;
+      for (let j = 1; j < np; j++) {
+        const qx = ox + ln[base + j * 2] * s, qy = oy + ln[base + j * 2 + 1] * s;
+        const dx = qx - px, dy = qy - py, len = Math.hypot(dx, dy) || 1;
+        for (; acc < len; acc += gap * (0.5 + hash2(base, t, 153))) {
+          const hk = hash2(base, ++t, 154), off = (hash2(base, t, 155) - 0.5) * 6 * m;
+          const x = px + (dx * acc) / len - (dy / len) * off, y = py + (dy * acc) / len + (dx / len) * off;
+          if (hk < 0.62) { person(x, y, t); if (hk < 0.2) person(x + pr * 2.4, y + pr * 0.6, t + 1); }
+          else if (hk < 0.8) { // a bicycle: two wheels, a rider
+            const ux = (dx / len) * 1.6 * m, uy = (dy / len) * 1.6 * m;
+            bike.moveTo(x - ux + 0.7 * m, y - uy); bike.arc(x - ux, y - uy, 0.7 * m, 0, TAU); bike.moveTo(x + ux + 0.7 * m, y + uy); bike.arc(x + ux, y + uy, 0.7 * m, 0, TAU);
+            bike.moveTo(x - ux, y - uy); bike.lineTo(x + ux, y + uy);
+            person(x, y - 0.2 * m, t);
+          } else if (hk < 0.9) { // a delivery robot: a small white cart with a light
+            bot.rect(x - 0.9 * m, y - 0.65 * m, 1.8 * m, 1.3 * m); botLight.rect(x + 0.45 * m, y - 0.3 * m, 0.4 * m, 0.6 * m);
+          }
+        }
+        acc -= len; px = qx; py = qy;
+      }
+    }
+    for (let q = 0; q < sqList.length; q += 4) {
+      const n = 2 + (sqList[q + 3] % 4);
+      for (let b = 0; b < n; b++) { const a = hash2(sqList[q + 3], b, 156) * TAU, d = sqList[q + 2] * 0.55 * Math.sqrt(hash2(sqList[q + 3], b, 157)); person(sqList[q] + Math.cos(a) * d, sqList[q + 1] + Math.sin(a) * d * 0.9, b + sqList[q + 3]); }
+    }
+    if (day) { ctx.fillStyle = 'rgba(40,60,56,0.22)'; ctx.fill(shade); }
+    ctx.strokeStyle = day ? 'rgb(70,84,90)' : 'rgb(200,170,130)'; ctx.lineWidth = Math.max(0.5, 0.14 * m); ctx.stroke(bike);
+    ctx.fillStyle = day ? 'rgb(250,250,246)' : 'rgb(120,116,110)'; ctx.fill(bot);
+    ctx.fillStyle = day ? 'rgb(64,150,170)' : 'rgb(140,230,255)'; ctx.fill(botLight);
+    for (let c = 0; c < body.length; c++) { ctx.fillStyle = rgb(day ? mix(P.awning[c], [60, 70, 80], 0.25) : mix(P.awning[c], [40, 30, 24], 0.5)); ctx.fill(body[c]); }
+    ctx.fillStyle = day ? 'rgb(86,62,48)' : 'rgb(60,46,38)'; ctx.fill(head);
+    ctx.restore();
+  },
+
   // One land layer: a region of a grid-resolution canvas, upscaled smoothly into the low-res
   // scratch canvas, optionally with its edge made crisp and tinted, then stacked on the low-res
   // land canvas. All layers reach the frame in a single upscaled blit (_landFlush).
-  _layer(src, v, { crisp = 0, grow = false, tint = null, alpha = 1, under = false } = {}) {
+  _layer(src, v, { crisp = 0, grow = false, tint = null, alpha = 1, under = false, atop = false } = {}) {
     const { s, ox, oy, x0, y0, x1, y1 } = v;
     const k = MASK_SCALE;
     const sw = x1 - x0 + 1, sh = y1 - y0 + 1;
     const lx = this._land.getContext('2d');
     lx.imageSmoothingEnabled = true; lx.imageSmoothingQuality = 'low';
     lx.globalAlpha = alpha;
-    lx.globalCompositeOperation = under ? 'destination-over' : 'source-over';
+    lx.globalCompositeOperation = under ? 'destination-over' : atop ? 'source-atop' : 'source-over';
     if (!crisp && !tint) { lx.drawImage(src, x0, y0, sw, sh, (ox + x0 * s) * k, (oy + y0 * s) * k, sw * s * k, sh * s * k); lx.globalAlpha = 1; lx.globalCompositeOperation = 'source-over'; return; }
     const sc = this._scratch, sx = sc.getContext('2d');
     sx.setTransform(1, 0, 0, 1, 0, 0);
@@ -1693,6 +2046,7 @@ export const DetailLayer = typeof L === 'undefined' ? null : L.Layer.extend({
       x: new Float32Array(cap), y: new Float32Array(cap), a: new Float32Array(cap), ca: new Float32Array(cap), sa: new Float32Array(cap), hu: new Float32Array(cap), hv: new Float32Array(cap),
       hgt: new Float32Array(cap), fl: new Float32Array(cap), type: new Uint8Array(cap), pod: new Float32Array(cap), podH: new Float32Array(cap),
       seed: new Uint32Array(cap), mat: new Uint8Array(cap), roof: new Uint8Array(cap), key: new Float64Array(cap),
+      ci: new Uint16Array(cap), off: new Int32Array(cap),
     });
     cap = buf.x.length;
     let nT = 0;
@@ -1706,9 +2060,11 @@ export const DetailLayer = typeof L === 'undefined' ? null : L.Layer.extend({
     const lanes = new Path2D(), walks = new Path2D(), paths = new Path2D(), sqP = new Path2D();
     const laneList = [], sqList = [];
     const sx0 = -40, sx1 = v.size.x + 40, sy0 = -40, sy1 = v.size.y + 400;
+    const chunkList = [];
     for (let cy = cy0; cy <= cy1; cy++) {
       for (let cx = cx0; cx <= cx1; cx++) {
         const ch = city.getChunk(cx, cy);
+        const chi = chunkList.length; chunkList.push(ch);
         const ppm = s / ch.cellM;
         const hk = FLOOR_M * ppm * EXTRUDE;
         const t = ch.t;
@@ -1720,6 +2076,7 @@ export const DetailLayer = typeof L === 'undefined' ? null : L.Layer.extend({
           buf.fl[nT] = t[o + 5]; buf.hgt[nT] = t[o + 5] * hk;
           buf.type[nT] = t[o + 6]; buf.pod[nT] = t[o + 7] * ppm; buf.podH[nT] = t[o + 8] * hk;
           buf.seed[nT] = t[o + 9]; buf.mat[nT] = t[o + 10]; buf.roof[nT] = t[o + 11];
+          buf.ci[nT] = chi; buf.off[nT] = o;
           buf.key[nT] = (Math.round(Y * 4) + 4096) * 65536 + nT;
           nT++;
         }
@@ -1777,6 +2134,10 @@ export const DetailLayer = typeof L === 'undefined' ? null : L.Layer.extend({
       }
     }
 
+    // what a click or a hover can pick: every building on screen, as a screen-space column
+    if (zoom >= PICK_ZOOM && nT) {
+      this._picks.push({ city, chunks: chunkList, n: nT, x: buf.x.slice(0, nT), y: buf.y.slice(0, nT), r: Float32Array.from({ length: nT }, (_, q) => Math.max(buf.hu[q], buf.hv[q], buf.pod[q])), h: buf.hgt.slice(0, nT), ci: buf.ci.slice(0, nT), off: buf.off.slice(0, nT) });
+    }
     const keys = nT ? buf.key.subarray(0, nT).sort() : null;
     const fine = zoom >= 14.5;
 
@@ -1784,6 +2145,7 @@ export const DetailLayer = typeof L === 'undefined' ? null : L.Layer.extend({
     this._landClear();
     this._layer(city.ground, v, { crisp });
     this._layer(city.parks, v, { crisp });
+    if (city.shade) this._layer(city.shade, v, { atop: true }); // the hills show through the gardens
     if (day) this._landGrain(v.origin);
     // zoom 14: tower shadows go into the low-res land canvas (one less full-frame blit)
     if (nT && zoom >= 14 && !fine) this._drawShadows(this._land.getContext('2d'), MASK_SCALE, buf, keys, nT, P, false);
@@ -1800,7 +2162,7 @@ export const DetailLayer = typeof L === 'undefined' ? null : L.Layer.extend({
     const sw = x1 - x0 + 1, sh = y1 - y0 + 1;
     if (P.glow && city.glow) {
       ctx.globalCompositeOperation = 'lighter';
-      ctx.globalAlpha = zoom >= 15 ? 0.06 : 0.1;
+      ctx.globalAlpha = zoom >= 15 ? 0.02 : 0.035; // dark-sky friendly: a hint of warmth, not a carpet of light
       ctx.drawImage(city.glow, x0, y0, sw, sh, ox + x0 * s, oy + y0 * s, sw * s, sh * s);
       ctx.globalAlpha = 1;
       ctx.globalCompositeOperation = 'source-over';
@@ -1893,11 +2255,32 @@ export const DetailLayer = typeof L === 'undefined' ? null : L.Layer.extend({
       ctx.strokeStyle = rgba(P.path, 0.95); ctx.lineWidth = Math.max(0.8, laneW * 0.42); ctx.stroke(walks);
       ctx.strokeStyle = rgba(P.path, 0.9); ctx.lineWidth = Math.max(0.8, laneW * 0.5); ctx.stroke(paths);
     } else {
-      ctx.strokeStyle = rgb(P.laneCase); ctx.lineWidth = laneW * 1.5; ctx.stroke(lanes);
-      ctx.strokeStyle = zoom >= 15 ? 'rgba(255,184,112,0.16)' : 'rgba(255,184,112,0.3)'; ctx.lineWidth = laneW; ctx.stroke(lanes);
-      if (zoom >= 14.5) { ctx.strokeStyle = 'rgba(255,214,160,0.55)'; ctx.lineWidth = Math.max(0.6, laneW * 0.14); ctx.stroke(lanes); }
-      ctx.strokeStyle = 'rgba(255,214,160,0.2)'; ctx.lineWidth = Math.max(0.6, laneW * 0.3); ctx.stroke(paths);
-      ctx.strokeStyle = 'rgba(255,196,130,0.22)'; ctx.lineWidth = Math.max(0.6, laneW * 0.4); ctx.stroke(walks);
+      // the same lanes by lantern light: pale paving, and a warm lamp every 40 m or so
+      ctx.strokeStyle = rgb(P.laneCase); ctx.lineWidth = laneW + Math.min(1.6, laneW * 0.5); ctx.stroke(lanes);
+      ctx.strokeStyle = rgb(P.lane); ctx.lineWidth = laneW; ctx.stroke(lanes);
+      ctx.strokeStyle = rgba(P.path, 0.9); ctx.lineWidth = Math.max(0.8, laneW * 0.42); ctx.stroke(walks);
+      ctx.strokeStyle = rgba(P.path, 0.8); ctx.lineWidth = Math.max(0.8, laneW * 0.5); ctx.stroke(paths);
+      if (zoom >= 14) {
+        const lamp = new Path2D(), pool = new Path2D();
+        const gapL = Math.max(9, 42 * pxPerM), lr = Math.max(0.7, 1.1 * pxPerM), pr2 = Math.max(2.2, 7 * pxPerM);
+        for (let q = 0; q < laneList.length; q += 3) {
+          const ln = laneList[q].l, base = laneList[q + 1], np = laneList[q + 2];
+          let px = ox + ln[base] * s, py = oy + ln[base + 1] * s, acc = gapL * hash2(base, 9, 161);
+          for (let j = 1; j < np; j++) {
+            const qx = ox + ln[base + j * 2] * s, qy = oy + ln[base + j * 2 + 1] * s;
+            const dx = qx - px, dy = qy - py, len = Math.hypot(dx, dy) || 1;
+            for (; acc < len; acc += gapL) {
+              const x = px + (dx * acc) / len, y = py + (dy * acc) / len;
+              if (x < -6 || y < -6 || x > sizeX + 6 || y > sizeY + 6) continue;
+              pool.moveTo(x + pr2, y); pool.arc(x, y, pr2, 0, TAU);
+              lamp.rect(x - lr, y - lr, lr * 2, lr * 2);
+            }
+            acc -= len; px = qx; py = qy;
+          }
+        }
+        ctx.fillStyle = 'rgba(255,206,140,0.13)'; ctx.fill(pool);
+        ctx.fillStyle = 'rgba(255,232,190,0.95)'; ctx.fill(lamp);
+      }
     }
     // small squares where lanes meet: paving, a rim, and a tree or a fountain in the middle
     if (sqList.length) {
@@ -1927,6 +2310,9 @@ export const DetailLayer = typeof L === 'undefined' ? null : L.Layer.extend({
 
     // 8. arterials
     this._drawRoads(ctx, city, v, pxPerM, zoom, P);
+
+    // 9. street level: doorsteps, benches, people, bicycles, robots
+    if (zoom >= 16.5) this._drawStreetLife(ctx, city, v, zoom, P, laneList, sqList, buf, nT, pxPerM);
 
     if (!nT) return 0;
 
@@ -2418,20 +2804,12 @@ export const DetailLayer = typeof L === 'undefined' ? null : L.Layer.extend({
         }
         if (planted) { ctx.fillStyle = rgb(P.treeDark); ctx.fill(dots); }
       } else {
-        // asphalt
-        ctx.strokeStyle = 'rgba(10,10,15,0.92)';
-        ctx.lineWidth = wpx;
-        ctx.stroke(path);
-        // street-light spill
-        ctx.globalCompositeOperation = 'lighter';
-        ctx.strokeStyle = rank === 1 ? 'rgba(255,176,96,0.22)' : rank === 2 ? 'rgba(255,170,90,0.16)' : 'rgba(255,160,80,0.12)';
-        ctx.lineWidth = wpx * 1.9 + 2;
-        ctx.stroke(path);
-        ctx.globalCompositeOperation = 'source-over';
-        // lit traffic lanes
-        ctx.strokeStyle = rank === 1 ? 'rgba(255,236,200,0.95)' : rank === 2 ? 'rgba(255,212,150,0.9)' : 'rgba(255,190,120,0.75)';
-        ctx.lineWidth = Math.max(0.7, wpx * (rank === 3 ? 0.3 : 0.22));
-        ctx.stroke(path);
+        // the same paved boulevards by night: pale paving, a planted median, a line of lamps
+        ctx.strokeStyle = rgb(P.roadCase); ctx.lineWidth = wpx + Math.min(2, Math.max(0.8, wpx * 0.18)); ctx.stroke(path);
+        ctx.strokeStyle = rgb(P.road); ctx.lineWidth = wpx; ctx.stroke(path);
+        if (rank === 1) { ctx.strokeStyle = rgb(P.median); ctx.lineWidth = Math.max(0.8, wpx * 0.3); ctx.stroke(path); }
+        ctx.strokeStyle = rank === 1 ? 'rgba(255,226,180,0.5)' : 'rgba(255,214,160,0.35)';
+        ctx.lineWidth = Math.max(0.6, wpx * 0.06); ctx.setLineDash([Math.max(1, wpx * 0.08), Math.max(5, wpx * 0.9)]); ctx.stroke(path); ctx.setLineDash([]);
       }
     }
   },
@@ -2455,10 +2833,15 @@ export const DetailLayer = typeof L === 'undefined' ? null : L.Layer.extend({
       if (x < -50 || y < -20 || x > size.x + 50 || y > size.y + 20) continue;
       labels.push({ x, y, name: p.name, park: true, pri: p.cls >= 4 ? 1 : 3 });
     }
-    for (const d of city.result.districts || []) {
+    // district names, thinned by zoom: from afar only the largest districts, widely spaced
+    const dl = city.result.districts || [];
+    if (!city._dCut && dl.length) { const sz = dl.map((d) => d.cells || 0).sort((a, b) => b - a); city._dCut = [sz[Math.floor(sz.length * 0.12)] || 0, sz[Math.floor(sz.length * 0.4)] || 0]; }
+    const minCells = zoom < 12 ? city._dCut?.[0] : zoom < 13.5 ? city._dCut?.[1] : 0;
+    for (const d of dl) {
+      if ((d.cells || 0) < (minCells || 0)) continue;
       const x = ox + d.gx * s, y = oy + d.gy * s;
       if (x < -50 || y < -20 || x > size.x + 50 || y > size.y + 20) continue;
-      labels.push({ x, y, name: d.name, pri: 2 });
+      labels.push({ x, y, name: d.name, pri: 2, room: zoom < 12 ? 70 : zoom < 13.5 ? 44 : 22 });
     }
   },
 
@@ -2489,7 +2872,8 @@ export const DetailLayer = typeof L === 'undefined' ? null : L.Layer.extend({
       for (const r of taken) { if (rect[0] < r[2] && rect[2] > r[0] && rect[1] < r[3] && rect[3] > r[1]) { hit = true; break; } }
       if (hit) continue;
       // attraction labels also keep their glyph marker clear
-      taken.push(lb.attr ? [rect[0] - 10, rect[1] - 2, rect[2] + 10, rect[3] + 8] : [rect[0] - 22, rect[1] - 16, rect[2] + 22, rect[3] + 16]);
+      const room = lb.room || 22;
+      taken.push(lb.attr ? [rect[0] - 10, rect[1] - 2, rect[2] + 10, rect[3] + 8] : [rect[0] - room, rect[1] - room * 0.7, rect[2] + room, rect[3] + room * 0.7]);
       ctx.lineWidth = lb.attr ? 4 : 3.5; ctx.strokeStyle = P.labelHalo;
       ctx.strokeText(text, lb.x, lb.y);
       ctx.fillStyle = lb.attr ? P.labelAttr : lb.park ? P.labelPark : P.label;

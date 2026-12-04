@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Cache-Control" content="no-cache">
   <title>Megacity: the whole country in one city</title>
   <meta name="description" content="Drop a pin anywhere on Earth and grow one garden megacity big enough for everyone in the United States: towers with planted terraces, parks on every block, and recreation no city can afford today.">
   <meta name="theme-color" content="#f6f1e4">
@@ -13,9 +14,33 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Inter+Tight:wght@400;500;600;700&display=swap">
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" crossorigin="anonymous" referrerpolicy="no-referrer">
-  <link rel="stylesheet" href="src/style.css">
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js" crossorigin="anonymous" referrerpolicy="no-referrer" defer></script>
-  <script type="module" src="src/app.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+  <link id="srcBase" rel="help" href="src/">
+  <script>
+    // Cache-busting without a build step. BUILD is the one version string: bump it with every
+    // release. It is appended to the stylesheet and the entry module, and an import map adds
+    // it to every module the page imports, so one release is never mixed with another.
+    (function () {
+      var BUILD = '2026.12.04-4';
+      window.MEGACITY_BUILD = BUILD;
+      var base = document.getElementById('srcBase').href; // absolute URL of src/
+      var modules = ['app.js', 'render.js', 'relief.js', 'growth.js', 'config.js', 'compare.js', 'patterns.js', 'version.js', 'geo.js', 'terrain.js', 'synthetic.js', 'presets.js',
+        'ski.js', 'worker.js', 'data/madrid.js', 'data/attractions.js', 'data/breckenridge.js', 'data/regions.js'];
+      var map = { imports: {} };
+      modules.forEach(function (m) { map.imports[base + m] = base + m + '?v=' + BUILD; });
+      var im = document.createElement('script');
+      im.type = 'importmap';
+      im.textContent = JSON.stringify(map);
+      document.currentScript.after(im);
+      document.write(`<link rel="stylesheet" href="src/style.css">`.replace('src/style.css', 'src/style.css?v=' + BUILD));
+      var entry = document.createElement('script');
+      entry.type = 'module';
+      entry.src = base + 'app.js?v=' + BUILD;
+      // (a script added from code runs as soon as it arrives: wait for the page to be parsed)
+      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { document.head.appendChild(entry); });
+      else document.head.appendChild(entry);
+    })();
+  </script>
 </head>
 <body data-status="loading">
 <!--APP-->
@@ -74,7 +99,10 @@
           <h3 class="stats__label">By pin</h3>
           <ul id="statsPins" class="pin-stats"></ul>
           <p id="statsWarn" class="warn" hidden></p>
-          <button id="downtownBtn" class="btn btn--ghost btn--block" type="button">Fly to downtown</button>
+          <div class="btn-row">
+            <button id="walkBtn" class="btn btn--primary" type="button">Walk around</button>
+            <button id="downtownBtn" class="btn btn--ghost" type="button">Fly to downtown</button>
+          </div>
           <p id="statsMeta" class="muted small"></p>
         </section>
 
@@ -165,6 +193,11 @@
               <p class="muted small field__note">Shares of all park land. They are rebalanced to add up to 100%.</p>
             </fieldset>
             <div class="field">
+              <label class="field__label" for="skyline">Skyline</label>
+              <select id="skyline" class="text-input"></select>
+              <p class="muted small field__note">How far the tallest blocks rise above the average. The floor area is the same; a gentler skyline spreads it outward.</p>
+            </div>
+            <div class="field">
               <label class="field__label" for="density">Grand recreation</label>
               <select id="density" class="text-input"></select>
             </div>
@@ -208,7 +241,7 @@
         </details>
 
         <footer class="credits small muted">
-          <p>Imagery by Esri, Maxar and Earthstar Geographics. Maps by CARTO, OpenTopoMap and OpenStreetMap contributors. Built with Leaflet.</p>
+          <p>Relief map drawn from AWS Terrain Tiles (Mapzen / Tilezen elevation data). No imagery or place names. Built with Leaflet.</p>
         </footer>
       </div>
 
@@ -220,7 +253,7 @@
       </div>
     </aside>
 
-    <main id="map" class="map" aria-label="Map. Click to drop a pin or inspect the city."></main>
+    <main id="map" class="map" aria-label="Map. Click to drop a pin; close up, click a building to inspect it. Arrow keys pan."></main>
 
     <div id="emptyState" class="empty" role="region" aria-labelledby="emptyH">
       <h2 id="emptyH" class="empty__title">Drop a pin anywhere on Earth</h2>
@@ -232,8 +265,9 @@
     </div>
 
     <div id="zoomHint" class="toast" hidden>
-      <span>Zoom in to walk under the trees.</span>
-      <button id="zoomHintBtn" class="link-btn" type="button">Take me downtown</button>
+      <span>Zoom in to see every building.</span>
+      <button id="zoomHintWalk" class="link-btn" type="button">Walk around</button>
+      <button id="zoomHintBtn" class="link-btn" type="button">Downtown from above</button>
     </div>
 
     <aside id="attrCard" class="acard" role="dialog" aria-modal="false" aria-labelledby="attrTitle" tabindex="-1" hidden>

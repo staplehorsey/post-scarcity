@@ -44,7 +44,7 @@ async function open(vp, hash) {
 }
 // DOCS=1 also writes the showcase JPEGs into docs/ (see DOCS_NAMES)
 const DOCS_NAMES = { overview: 'overview', 'downtown-z15': 'downtown-z15', 'downtown-z16': 'downtown-z16', 'waterfront-z14': 'waterfront-z14', 'waterfront-z15': 'waterfront-z15',
-  'village-z16': 'village-z16', 'parkedge-z15': 'park-edge-z15', 'attr-glasshouse': 'attraction-glasshouse', 'attr-thermal-baths': 'attraction-hot-springs', card: 'attraction-card',
+  'village-z16': 'village-z16', 'street-z18': 'street-level', 'building-card': 'building-card', 'parkedge-z15': 'park-edge-z15', 'attr-glasshouse': 'attraction-glasshouse', 'attr-thermal-baths': 'attraction-hot-springs', card: 'attraction-card',
   'night-downtown-z15': 'night-downtown-z15', 'night-overview': 'night-overview', 'mobile-waterfront-z15': 'mobile-waterfront', merge: 'merge-two-pins', split: 'split-three-pins' };
 const shot = async (page, name, opts = {}) => {
   if (only.length && !only.some((o) => name.includes(o))) return;
@@ -82,17 +82,25 @@ const page = await open({ width: 1280, height: 800 }, HASH);
 const P = await places(page);
 await page.evaluate(() => { document.getElementById('zoomHint').hidden = true; });
 await shot(page, 'overview');
-for (const z of [13, 14, 15, 16]) {
+for (const z of [11.5, 12.25, 13, 13.25, 14, 15, 16, 17, 18, 19]) {
   const fm = await go(page, P.downtown, z);
   const t = await timeRedraw(page);
   if (!process.env.NOTIME) console.log(`downtown z${z}: redraw median ${t.median.toFixed(1)} ms (max ${t.max.toFixed(1)}), ${t.towers} towers`);
-  await shot(page, `downtown-z${z}`);
+  if (Number.isInteger(z) && z >= 13 && z <= 16) await shot(page, `downtown-z${z}`);
 }
 for (const [name, z] of [['waterfront', 14], ['waterfront', 15], ['village', 15], ['village', 16], ['parkedge', 15], ['parkedge', 14]]) {
   await go(page, P[name], z);
   const t = await timeRedraw(page, 3);
   if (!process.env.NOTIME) console.log(`${name} z${z}: redraw median ${t.median.toFixed(1)} ms, ${t.towers} towers`);
   await shot(page, `${name}-z${z}`);
+}
+// street level, and one building's card
+{
+  await go(page, P.village, 18);
+  await shot(page, 'street-z18');
+  await go(page, P.village, 16);
+  const pt = await page.evaluate(() => { const d = window.__megacity.detail, pk = d._picks[0]; if (!pk) return null; let b = -1, bd = 1e9; for (let q = 0; q < pk.n; q++) { if (pk.chunks[pk.ci[q]].t[pk.off[q] + 14] === -1) continue; const dx = pk.x[q] - d._pad.x - 760, dy = pk.y[q] - d._pad.y - 560; if (dx * dx + dy * dy < bd) { bd = dx * dx + dy * dy; b = q; } } return { x: pk.x[b] - d._pad.x, y: pk.y[b] - d._pad.y - pk.h[b] * 0.5 }; });
+  if (pt) { await page.mouse.click(pt.x, pt.y); await page.waitForTimeout(600); await shot(page, 'building-card'); await page.evaluate(() => window.__megacity.map.closePopup()); }
 }
 const want = (process.env.ATTR || 'glasshouse,theme-park,stadium-grounds,thermal-baths,underground-ski,marine-lagoon,surf-lagoon,safari,quarry-amphitheater,sculpture-park,canyon-park,dark-sky,rewilded-reserve,greenway-loop').split(',');
 for (const type of want) {

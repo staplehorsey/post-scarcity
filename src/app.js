@@ -12,9 +12,11 @@ const compareRefCount = () => REFERENCE_AREAS.length;
 import { getPattern, patternId, DEFAULT_PATTERN, PATTERNS } from './patterns.js';
 import { PRESETS, PRESET_GROUPS, US, TOWER, SCENARIOS, DEFAULTS as SCN_DEFAULTS, SQFT_PER_ACRE } from './presets.js';
 import {
-  createBaseLayers, ensurePanes, pinIcon, PIN_COLORS, CityView, DetailLayer, TerrainOverlay, DETAIL_ZOOM,
+  ensurePanes, pinIcon, PIN_COLORS, CityView, DetailLayer, TerrainOverlay, DETAIL_ZOOM, PICK_ZOOM,
   attractionIcon, attractionFamily, glyphFor, THEMES,
 } from './render.js';
+import { createReliefLayer } from './relief.js';
+import { BUILD, versioned, refreshWorkerModules } from './version.js';
 import { ATTRACTIONS, ATTRACTION_SOURCES } from './data/attractions.js';
 import { MADRID } from './data/madrid.js';
 import { BRECK } from './data/breckenridge.js';
@@ -24,7 +26,8 @@ import { BRECK } from './data/breckenridge.js';
 const SEARCH = new URLSearchParams(location.search);
 const SYNTHETIC = SEARCH.get('synthetic') === '1';
 const REDUCED = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-const WORKER_URL = window.MEGACITY_WORKER_URL || new URL('./worker.js', import.meta.url);
+const SRC_BASE = new URL('./', import.meta.url);
+const WORKER_URL = window.MEGACITY_WORKER_URL || versioned(new URL('./worker.js', import.meta.url));
 const SKI_URL = window.MEGACITY_SKI_URL || new URL('./ski.js', import.meta.url).href;
 
 // Every constant that shapes the city comes from src/config.js (which points at the data modules).
@@ -46,10 +49,10 @@ function mixWeights(id) {
 // mode: a SCENARIOS id, or 'custom' (sq ft per person from the number field)
 // mix: a CONFIG.parks.mixes id, or 'custom' (mixW from the Advanced sliders)
 const DEFAULTS = {
-  mode: SCN_DEFAULTS.scenario, sqft: SCN_DEFAULTS.sqft, population: US.population, floors: SCN_DEFAULTS.floors, park: PARK_DEFAULT,
+  mode: CONFIG.people.defaultScenario, sqft: (SCENARIOS.find((x) => x.id === CONFIG.people.defaultScenario) || SCENARIOS[0]).sqft, population: US.population, floors: SCN_DEFAULTS.floors, park: PARK_DEFAULT,
   water: CONFIG.growth.waterPull, view: CONFIG.growth.viewPull,
   mix: 'reference', mixW: mixWeights('reference'), seed: CONFIG.growth.seed, density: CONFIG.attractions.defaultDensity,
-  landSqft: CONFIG.tower.landSqft, circ: CONFIG.people.circulationAllowance,
+  landSqft: CONFIG.tower.landSqft, circ: CONFIG.people.circulationAllowance, skyline: CONFIG.growth.skyline,
 };
 const TRADEOFF_FLOORS = CONFIG.tower.tradeoffFloors;
 const ATTR = new Map(ATTRACTIONS.map((a) => [a.id, a]));
@@ -124,38 +127,40 @@ export function compareToState(sqmi) {
 
 let map, detailLayer;
 
+let reliefLayer = null;
+
 function initMap() {
+  const RC = CONFIG.render;
   map = L.map('map', {
-    zoomControl: false, worldCopyJump: true, minZoom: 2, maxZoom: 17,
-    zoomSnap: 0.5, zoomDelta: 0.5, wheelPxPerZoomLevel: 90,
+    zoomControl: false, worldCopyJump: true, minZoom: 2, maxZoom: RC.maxZoom,
+    // fractional zoom: small steps and a gentle wheel, so the city comes closer continuously
+    zoomSnap: RC.zoomSnap, zoomDelta: RC.zoomDelta, wheelPxPerZoomLevel: RC.wheelPxPerZoomLevel, wheelDebounceTime: 20,
+    keyboardPanDelta: 110,
     preferCanvas: false, fadeAnimation: !REDUCED, zoomAnimation: !REDUCED, markerZoomAnimation: !REDUCED,
   }).setView([30, -100], 3);
   L.control.zoom({ position: 'topright' }).addTo(map);
   L.control.scale({ position: 'bottomright', imperial: true, metric: true }).addTo(map);
   ensurePanes(map);
-  const { layers, defaultLayer } = createBaseLayers({ synthetic: SYNTHETIC });
-  if (defaultLayer) {
-    defaultLayer.addTo(map);
-    L.control.layers(layers, null, { position: 'topright', collapsed: true }).addTo(map);
-    // If the satellite imagery cannot load at all (blocked host, offline), switch to the
-    // dark map once, so the city is not floating on a blank background.
-    let loaded = 0, failed = 0, switched = false;
-    defaultLayer.on('tileload', () => { loaded++; });
-    defaultLayer.on('tileerror', () => {
-      failed++;
-      if (switched || loaded > 0 || failed < 8 || !layers.Dark || !map.hasLayer(defaultLayer)) return;
-      switched = true;
-      map.removeLayer(defaultLayer);
-      layers.Dark.addTo(map);
-      announce('Satellite imagery is not loading, so the dark map is shown instead.');
-      setTheme('night');
-    });
-  } else {
+  map.attributionControl.setPrefix('<a href="https://leafletjs.com">Leaflet</a>');
+  if (SYNTHETIC) {
     map.getContainer().classList.add('map--synthetic');
     map.attributionControl.addAttribution('Synthetic terrain (offline mode)');
+    map.attributionControl.addAttribution('Elevation: <a href="https://registry.opendata.aws/terrain-tiles/">AWS Terrain Tiles</a> (Mapzen, <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md">sources</a>)');
+  } else {
+    // The base map is our own shaded relief from the elevation tiles: terrain and water only,
+    // no imagery, no place names, no existing cities.
+    let told = false;
+    reliefLayer = createReliefLayer({
+      theme: state.theme, palettes: THEMES, urlTemplate: window.MEGACITY_TERRARIUM_URL || undefined,
+      onStatus: (ly) => {
+        if (told || ly.loaded > 0 || ly.failed < 6) return;
+        told = true;
+        announce('The relief map is not loading. Elevation tiles may be blocked on this network; the offline demo with synthetic terrain still works.');
+      },
+    });
+    reliefLayer.addTo(map);
+    map.getContainer().classList.add('map--relief');
   }
-  map.attributionControl.setPrefix('<a href="https://leafletjs.com">Leaflet</a>');
-  map.attributionControl.addAttribution('Elevation: <a href="https://registry.opendata.aws/terrain-tiles/">AWS Terrain Tiles</a> (Mapzen, <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md">sources</a>)');
   detailLayer = new DetailLayer({ reducedMotion: REDUCED, theme: state.theme });
   detailLayer.addTo(map);
   // canvas labels keep clear of the pins and their labels (rects in map-container px)
@@ -165,11 +170,25 @@ function initMap() {
     return out;
   };
   map.on('click', onMapClick);
+  // hover: outline the building under the pointer
+  let hoverRaf = 0, hoverPt = null;
+  map.on('mousemove', (e) => {
+    hoverPt = e.containerPoint;
+    if (hoverRaf) return;
+    hoverRaf = requestAnimationFrame(() => {
+      hoverRaf = 0;
+      const hit = map.getZoom() >= PICK_ZOOM && !state.dropMode ? detailLayer.buildingAt(hoverPt) : null;
+      detailLayer.setHover(hit || state.pickedBuilding || null);
+      map.getContainer().classList.toggle('is-over-building', !!hit);
+    });
+  });
+  map.on('mouseout', () => { detailLayer.setHover(state.pickedBuilding || null); map.getContainer().classList.remove('is-over-building'); });
+  map.on('popupclose', () => { state.pickedBuilding = null; detailLayer.pickedKey = null; detailLayer.setHover(null); });
   // Keyboard users can drop a pin at the map center.
   map.getContainer().addEventListener('keydown', (e) => {
     if ((e.key === 'Enter' || e.key === ' ') && (state.dropMode || state.pins.length === 0) && e.target === map.getContainer()) {
       e.preventDefault();
-      onMapClick({ latlng: map.getCenter() });
+      onMapClick({ latlng: map.getCenter(), containerPoint: map.latLngToContainerPoint(map.getCenter()) });
     }
   });
   map.on('zoomend', updateZoomHint);
@@ -180,7 +199,7 @@ function initMap() {
 
 function updateZoomClass() {
   const z = map.getZoom(), c = map.getContainer().classList;
-  c.toggle('map--far', z < 10); c.toggle('map--mid', z >= 10 && z < 12.5);
+  c.toggle('map--far', z < 10); c.toggle('map--mid', z >= 10 && z < 12.5); c.toggle('map--close', z >= DETAIL_ZOOM);
 }
 
 function flyTo(target, zoom) {
@@ -348,7 +367,56 @@ function onMapClick(e) {
     setDropMode(false);
     return;
   }
-  showCellInfo(e.latlng);
+  // close up, a click picks one building; from further out, the block (one map cell)
+  const hit = map.getZoom() >= PICK_ZOOM && e.containerPoint ? detailLayer.buildingAt(e.containerPoint) : null;
+  if (hit) showBuilding(hit);
+  else showCellInfo(e.latlng);
+}
+
+// ---------------------------------------------------------------- building card
+
+const FT_PER_M = 3.28084;
+function showBuilding(hit) {
+  const v = hit.city, b = v.buildingInfo(hit.t, hit.o);
+  const hhMode = state.lastRun && state.lastRun.scenario.mode === HH.id;
+  const fa = state.lastRun ? state.lastRun.floorArea : floorArea();
+  const pin = state.lastRun?.sourceNames?.[v.index]?.[v.result.owner[b.cell]];
+  const per = hhMode ? `${nf0.format(HH.sqft * fa.allowance)} sq ft a household, lifts and stairs included` : `${nf0.format(fa.sqftPerPerson)} sq ft a person`;
+  const rows = [
+    ['Height', `${nf0.format(b.floors)} floors <small>${nf0.format(b.heightM)} m · ${nf0.format(b.heightM * FT_PER_M)} ft</small>`],
+    ['Homes', `${nf0.format(b.households)} households <small>${nf0.format(b.people)} people</small>`],
+    ['Floor area', `${nf0.format(b.floorAreaM2 / M2_PER_SQFT)} sq ft <small>${nf0.format(b.floors)} floors × ${nf0.format(TOWER.plateSqft)} sq ft; ${per}</small>`],
+    ['Footprint', `${nf0.format(TOWER.plateSqft)} sq ft plate <small>${nf0.format(b.plateM2)} m², on about ${nf1.format((state.lastRun?.scenario.landSqft ?? CONFIG.tower.landSqft) / SQFT_PER_ACRE)} acres of ground</small>`],
+    ['Ground floor', esc(b.groundFloor)],
+    ['Built of', `${esc(b.material)}, ${esc(b.roof)}`],
+  ];
+  const ctx = [
+    ['Neighborhood', esc(b.district || 'Unnamed')],
+    ['Nearest large park', b.park ? `${esc(b.park.name)} <small>${fmtKm(b.park.distM)}</small>` : 'None named nearby'],
+    ['To water', fmtKm(b.distWater)],
+    ['Elevation', `${nf0.format(b.elev)} m`],
+  ];
+  const dl = (list) => list.map(([a, c]) => `<dt>${a}</dt><dd>${c}</dd>`).join('');
+  state.pickedBuilding = hit;
+  detailLayer.setHover(hit);
+  const html = `
+    <div class="bcard" data-building="${esc(b.id)}">
+      <p class="pop__eyebrow">One building</p>
+      <p class="pop__title">${esc(b.type.label)}</p>
+      <p class="pop__sub">${esc(b.type.blurb)}${pin ? ` Grown from ${esc(pin)}.` : ''}</p>
+      <dl class="pop__dl" data-part="building">${dl(rows)}</dl>
+      <p class="pop__h">Around it</p>
+      <dl class="pop__dl" data-part="context">${dl(ctx)}</dl>
+      <p class="pop__block" data-part="block"><b>This block</b> (one ${nf0.format(b.block.cellM)} m map cell, all its buildings together): ${nf1.format(b.block.towers)} towers averaging ${nf0.format(b.block.floors)} floors, ${fmtBig(b.block.people)} people.</p>
+      <p class="pop__note">The form is one of ${CONFIG.buildings.types.length} drawn by rule. <a href="${esc(CONFIG.buildings.plans)}">See plans of real buildings like it</a>.</p>
+    </div>`;
+  const p = L.popup({ className: 'cell-pop cell-pop--building', maxWidth: 300, minWidth: 260, autoPanPaddingTopLeft: panelPadding().tl, offset: [0, -Math.min(120, hit.pk.h[hit.q]) - 6] })
+    .setLatLng(v.buildingLatLng(hit.t, hit.o)).setContent(html);
+  p.openOn(map);
+  state.pickedBuilding = hit; // (opening a popup closes the previous one, which clears the pick)
+  detailLayer.pickedKey = hit.key;
+  detailLayer.setHover(hit);
+  announce(`${b.type.label}, ${nf0.format(b.floors)} floors, ${nf0.format(b.households)} households.`);
 }
 
 // ---------------------------------------------------------------- inspector
@@ -365,22 +433,23 @@ function showCellInfo(latlng) {
       return;
     }
     if (info.kind === 5 && info.attraction) { openAttraction(v, info.attraction); return; }
-    let kindLabel = { 1: 'Towers and gardens', 2: 'Park', 3: 'Waterfront promenade', 4: 'Bridge', 5: 'Recreation ground' }[info.kind] || 'City';
+    let kindLabel = { 1: 'A block of towers and gardens', 2: 'Park', 3: 'Waterfront promenade', 4: 'Bridge', 5: 'Recreation ground' }[info.kind] || 'City';
     if (info.kind === 2 && info.parkClass && PARK_CLASS_LABEL[info.parkClass]) kindLabel = PARK_CLASS_LABEL[info.parkClass];
     const pin = state.lastRun?.sourceNames?.[v.index]?.[info.owner];
     const rows = [];
     if (info.kind === 1) {
-      rows.push(['Height', `${nf0.format(info.floors)} floors`]);
-      rows.push(['Towers here', nf1.format(info.towers)]);
-      rows.push(['People here', fmtBig(info.people)]);
-      if (info.greenFrac != null) rows.push(['Pocket parks here', `${fmtPct(info.greenFrac)} of the block`]);
+      rows.push(['Average height', `${nf0.format(info.floors)} floors`]);
+      rows.push(['Towers in this block', nf1.format(info.towers)]);
+      rows.push(['People in this block', fmtBig(info.people)]);
+      if (info.greenFrac != null) rows.push(['Pocket parks', `${fmtPct(info.greenFrac)} of the block`]);
     }
     rows.push(['To water', info.water ? 'On the water' : fmtKm(info.distWater)]);
     rows.push(['Elevation', `${nf0.format(info.elev)} m`]);
     popup(latlng, `
       <p class="pop__title">${esc(info.district || kindLabel)}</p>
       <p class="pop__sub">${esc(kindLabel)}${pin ? ` · grown from ${esc(pin)}` : ''}</p>
-      <dl class="pop__dl">${rows.map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join('')}</dl>`);
+      <dl class="pop__dl">${rows.map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join('')}</dl>
+      ${info.kind === 1 ? `<p class="pop__note">These are totals for one map cell (${nf0.format(Math.sqrt(info.cellKm2) * 1000)} m across), not one building. ${map.getZoom() >= PICK_ZOOM ? 'Click a building for its own card.' : 'Zoom in and click a building for its own card.'}</p>` : ''}`);
     return;
   }
 }
@@ -424,6 +493,7 @@ function readScenario() {
   if (s.mix !== 'custom') s.mixW = mixWeights(s.mix);
   s.seed = Math.round(clampNum(Number(els.seed.value), 1, CONFIG.growth.seedMax, DEFAULTS.seed));
   s.density = els.density.value || DEFAULTS.density;
+  s.skyline = els.skyline.value || DEFAULTS.skyline;
   s.landSqft = clampNum(Number(els.landPer.value), CONFIG.tower.landSqftMin, CONFIG.tower.landSqftMax, DEFAULTS.landSqft);
   s.circ = clampNum(Number(els.circ.value) / 100, 1, 1.5, DEFAULTS.circ);
 }
@@ -445,7 +515,7 @@ function mixPercents(sc = state.scenario) {
 function clampNum(v, lo, hi, fb) { return isFinite(v) && v > 0 ? Math.min(hi, Math.max(lo, v)) : fb; }
 
 function renderChips() {
-  const chips = SCENARIOS.map((x) => (x.per === 'household'
+  const chips = [...SCENARIOS].sort((a, b) => (b.id === DEFAULTS.mode) - (a.id === DEFAULTS.mode)).map((x) => (x.per === 'household'
     ? `<label class="chip chip--wide" data-chip="${x.id}"><input type="radio" name="sqft" value="${x.id}"><span><span class="chip__v">${nf0.format(x.sqft)} sq ft per household</span><span class="chip__u">${nf0.format(x.privateSqft)} private + ${nf0.format(x.sharedSqft)} shared</span></span></label>`
     : `<label class="chip" data-chip="${x.id}"><input type="radio" name="sqft" value="${x.id}"><span><span class="chip__v">${nf0.format(x.sqft)} sq ft</span><span class="chip__u">gross floor area per person</span></span></label>`));
   chips.push('<label class="chip chip--wide" data-chip="custom"><input type="radio" name="sqft" value="custom"><span><span class="chip__v">Custom</span><span class="chip__u">gross floor area per person</span></span></label>');
@@ -458,6 +528,7 @@ function renderChips() {
     '<label class="chip chip--wide" data-chip="mix-custom" hidden><input type="radio" name="mix" value="custom"><span><span class="chip__v">Your own mix</span><span class="chip__u">set under Advanced</span></span></label>'].join('');
   els.mixSliders.innerHTML = MIX_KEYS.map((k) => `<div class="mix-row"><label for="mix_${k}">${MIX_LABEL[k]}</label><input id="mix_${k}" data-mix="${k}" type="range" min="0" max="60" step="1"><output id="mix_${k}_out" for="mix_${k}"></output></div>`).join('');
   els.density.innerHTML = CONFIG.attractions.densities.map((d) => `<option value="${d.id}">${esc(d.label)}${d.k === 1 ? ' (catalog counts)' : d.k === 0 ? '' : ` (${d.k} times the catalog)`}</option>`).join('');
+  els.skyline.innerHTML = CONFIG.growth.skylines.map((k) => `<option value="${k.id}">${esc(k.label)}: ${esc(k.note.toLowerCase())}</option>`).join('');
   els.landPer.min = CONFIG.tower.landSqftMin; els.landPer.max = CONFIG.tower.landSqftMax; els.landPer.step = CONFIG.tower.landSqftStep;
   els.seed.max = CONFIG.growth.seedMax;
 }
@@ -475,7 +546,7 @@ function writeScenarioToControls() {
   if (mixChip) mixChip.checked = true;
   document.querySelector('[data-chip=mix-custom]').hidden = !customMix;
   for (const k of MIX_KEYS) $(`mix_${k}`).value = Math.round(s.mixW[k] ?? 0);
-  els.seed.value = s.seed; els.density.value = s.density; els.landPer.value = s.landSqft; els.circ.value = Math.round(s.circ * 100);
+  els.seed.value = s.seed; els.skyline.value = s.skyline; els.density.value = s.density; els.landPer.value = s.landSqft; els.circ.value = Math.round(s.circ * 100);
   updateOutputs();
 }
 
@@ -554,6 +625,7 @@ function bindScenario() {
     el.addEventListener('change', live);
   }
   els.density.addEventListener('change', live);
+  els.skyline.addEventListener('change', live);
   els.seed.addEventListener('change', () => { els.seed.value = Math.round(clampNum(Number(els.seed.value), 1, CONFIG.growth.seedMax, DEFAULTS.seed)); live(); });
   els.reroll.addEventListener('click', () => {
     let next = state.scenario.seed;
@@ -785,7 +857,7 @@ async function generate({ keepView = false } = {}) {
   const pins = state.pins.map((p, i) => ({ id: p.id, name: p.name, lat: p.lat, lon: p.lon, share: sh[i], color: pinColor(i), pattern: patternId(p.pattern) }));
   const clusters = clusterPins(pins, sh, d.totalLandKm2).map((idxs) => idxs.map((i) => pins[i]));
   const fa = floorArea();
-  const ui = { ...mixParams(s), seed: s.seed, water: s.water, view: s.view };
+  const ui = { ...mixParams(s), seed: s.seed, water: s.water, view: s.view, skyline: s.skyline };
   progress.start(clusters.length);
   revealInPanel(els.progress);
   const built = [];
@@ -823,6 +895,7 @@ async function generate({ keepView = false } = {}) {
         });
         progress.set('grow', 0, '');
         let lastAcc = 0;
+        await refreshWorkerModules(SRC_BASE); // a new build: the worker's modules come fresh from the network
         result = await runWorker(grid, sources, clParams, token, (phase, pct) => {
           const f = (Number(pct) || 0) / 100; // worker reports 0..100
           const order = ['desirability', 'grow', 'parks', 'attractions', 'heights', 'roads', 'districts', 'done'];
@@ -847,11 +920,12 @@ async function generate({ keepView = false } = {}) {
       tileWarnings += clFailed;
       progress.set('render', 0.3, '');
       await nextFrame();
-      if (SYNTHETIC) {
-        const to = await new TerrainOverlay(map, grid, state.theme).add();
+      {
+        // synthetic mode: the whole relief; on the relief base map: only the engine's water
+        const to = await new TerrainOverlay(map, grid, state.theme, { waterOnly: !SYNTHETIC }).add();
         built.push({ terrain: to });
       }
-      const view = await pattern.createView(map, { grid, result, sqftPerPerson: fa.sqftPerPerson, platefM2: PLATE_M2, index: k, theme: state.theme, synthetic: SYNTHETIC }).add();
+      const view = await pattern.createView(map, { grid, result, sqftPerPerson: fa.sqftPerPerson, platefM2: PLATE_M2, peoplePerHousehold: US.population / US.households, index: k, theme: state.theme, synthetic: true }).add();
       view.pattern = pattern.id;
       view.setOpacity(Number(els.opacity.value) / 100);
       built.push({ view, cluster: cl, result, pattern: pattern.id });
@@ -1383,6 +1457,7 @@ function setTheme(theme, { silent = false } = {}) {
   const radio = document.querySelector(`input[name=theme][value=${theme}]`);
   if (radio) radio.checked = true;
   detailLayer.setTheme(theme);
+  reliefLayer?.setTheme(theme);
   for (const v of state.views) v.setTheme(theme).catch((err) => console.warn('[megacity] theme redraw failed:', err));
   for (const t of state.terrainOverlays) t.setTheme(theme).catch((err) => console.warn('[megacity] terrain redraw failed:', err));
   if (state.lastRun && !els.greenBlock.hidden) renderParks(state.lastRun);
@@ -1406,6 +1481,7 @@ function writeHash() {
   else if (s.mix !== DEFAULTS.mix) parts.push('m=' + s.mix);
   if (s.seed !== DEFAULTS.seed) parts.push('sd=' + s.seed);
   if (s.density !== DEFAULTS.density) parts.push('ad=' + s.density);
+  if (s.skyline !== DEFAULTS.skyline) parts.push('sk=' + s.skyline);
   if (s.landSqft !== DEFAULTS.landSqft) parts.push('lt=' + Math.round(s.landSqft));
   if (Math.abs(s.circ - DEFAULTS.circ) > 1e-9) parts.push('ca=' + s.circ.toFixed(2));
   if (state.pins.some((x) => x.pattern !== DEFAULT_PATTERN)) parts.push('pt=' + state.pins.map((x) => x.pattern).join(';'));
@@ -1451,6 +1527,7 @@ export function parseHash(hash) {
   } else if (m && CONFIG.parks.mixes.some((x) => x.id === m)) { sc.mix = m; sc.mixW = mixWeights(m); }
   if (num('sd')) sc.seed = Math.min(CONFIG.growth.seedMax, Math.max(1, Math.round(num('sd'))));
   if (CONFIG.attractions.densities.some((x) => x.id === q.get('ad'))) sc.density = q.get('ad');
+  if (CONFIG.growth.skylines.some((x) => x.id === q.get('sk'))) sc.skyline = q.get('sk');
   if (num('lt')) sc.landSqft = Math.min(CONFIG.tower.landSqftMax, Math.max(CONFIG.tower.landSqftMin, num('lt')));
   if (num('ca')) sc.circ = Math.min(1.5, Math.max(1, num('ca')));
   // settlement pattern per pin (only 'garden-city' exists; unknown ids fall back to it)
@@ -1519,9 +1596,12 @@ function renderAbout() {
       from ${nf0.format(ATTRACTION_SOURCES.length)} sources. Underground resorts claim only their surface portal. On coarse maps a small ground is rounded to whole map cells, so its card can show a little more or less land than the catalog. <a href="docs/research/attractions.md">Research notes</a>.</p>
     <p><strong>"About the size of".</strong> The city's land, and each pin's share of it, is compared with the nearest of ${nf0.format(compareRefCount())} reference areas: the 50 states and the District of Columbia (total area), ten large US cities (land area) and a few countries. The whole United States is ${nf0.format(US_TOTAL_SQMI)} sq mi.</p>
     <p><strong>How it grows.</strong> Every patch of land gets a score: close to water, a view of nearby peaks or the sea, and flat enough to build on. The city spreads out from each pin along the cheapest paths through that score, so it hugs coastlines and valleys and stops at cliffs, high ground and open water. It can bridge short stretches of water. Boulevards and avenues follow the routes the city took as it grew; the lanes between them are an irregular web of blocks. Nothing is drawn by hand: change the seed and the same inputs give another city.</p>
+    <p><strong>The map.</strong> The base map is drawn by this page from the same elevation data: land tinted by height and shaded by one low sun, sea and lakes from sea level and flat water surfaces. It shows no imagery, place names, roads or existing cities.</p>
+    <p><strong>Buildings.</strong> Close up, every building is drawn and can be clicked. A building's people are its own floor area (floors × the ${nf0.format(TOWER.plateSqft)} sq ft plate) divided by the scenario's floor area per person; its households are its people divided by ${nf2.format(US.population / US.households)}. Within each block the drawn heights are scaled so the buildings add up to the engine's floor area for that land. The form, materials and ground-floor uses are picked by rule.</p>
     <p><strong>Terrain.</strong> Elevation and sea depth come from <a href="https://registry.opendata.aws/terrain-tiles/">AWS Terrain Tiles</a> in the Mapzen Terrarium format, sampled at roughly 75 to 500 m per cell depending on the city's size.</p>
     <p><strong>What is drawn and what is counted.</strong> Land, towers, floor area, parks and recreation grounds are counted by the engine. The terraces, roofs, trees, lanes, canals, orchards and market squares in the close-up view are an illustration of that land use, placed by rule, not a survey.</p>
     <p><strong>What it leaves out.</strong> Farms, water supply, ports, airports, power and most of what a real city needs. It is a picture of scale, not a plan.</p>
+    <p class="about__build" data-build="${esc(BUILD)}">Build ${esc(BUILD)}</p>
     <h3 class="about__h">Sources</h3>
     <ul class="about__sources">
       <li>Parks, street trees and access to green: the city of Madrid's own figures. ${parkSrc.map((x) => link(x.url, x.title)).join('; ')}. <a href="docs/research/madrid-parks.md">Research notes</a>.</li>
@@ -1552,6 +1632,21 @@ function updateZoomHint() {
   els.zoomHint.hidden = !show;
 }
 
+// Down to street level at the first pin's downtown, in one smooth flight; the map then has
+// the keyboard focus, so the arrow keys walk and + / - zoom.
+function walkAround() {
+  const v = state.views[0];
+  const dt = v && downtownOf(v, 0);
+  if (!dt) return;
+  map.closePopup();
+  const z = CONFIG.render.streetZoom;
+  if (REDUCED) map.setView(dt, z, { animate: false });
+  else map.flyTo(dt, z, { duration: Math.min(6, 1.2 + 0.45 * Math.abs(z - map.getZoom())), easeLinearity: 0.2 });
+  if (window.innerWidth < 700) openSheet(false);
+  map.getContainer().focus({ preventScroll: true });
+  announce('Street level. Drag or use the arrow keys to walk around; click a building for its card.');
+}
+
 function flyDowntown() {
   const v = state.views[0];
   const dt = v && downtownOf(v, 0);
@@ -1563,9 +1658,9 @@ function bindUI() {
     'chips', 'scenarioNote', 'sqftCustom', 'sqftCustomWrap', 'population', 'resetPop', 'floors', 'floorsOut', 'floorsNote', 'park', 'parkOut', 'parkNote', 'water', 'waterOut', 'view', 'viewOut',
     'estimate', 'genBtn', 'genBtnLabel', 'staleNote', 'progress', 'progressTitle', 'progressNote', 'phaseList', 'progressBar', 'progressBarWrap',
     'cancelBtn', 'errorBox', 'stats', 'statsHeadline', 'statsSub', 'statsGrid', 'statsPins', 'statsWarn', 'statsMeta', 'displaySec',
-    'tradeoff', 'tradeoffNote', 'tradeoffBars', 'greenBlock', 'parksTable', 'mixNote', 'mixChips', 'mixHelp', 'mixSliders', 'seed', 'reroll', 'density', 'landPer', 'landPerOut', 'landPerNote', 'circ', 'circOut', 'circNote', 'legendSec', 'legendList', 'legendNote', 'legendAll',
+    'tradeoff', 'tradeoffNote', 'tradeoffBars', 'greenBlock', 'parksTable', 'mixNote', 'mixChips', 'mixHelp', 'mixSliders', 'seed', 'reroll', 'density', 'skyline', 'landPer', 'landPerOut', 'landPerNote', 'circ', 'circOut', 'circNote', 'legendSec', 'legendList', 'legendNote', 'legendAll',
     'attrCard', 'attrBody', 'attrClose', 'skiModal', 'skiStage', 'skiClose', 'skiFull', 'aboutBody', 'emptyText',
-    'opacity', 'opacityOut', 'emptyState', 'emptyDrop', 'emptyPreset', 'zoomHint', 'zoomHintBtn', 'live', 'downtownBtn'];
+    'opacity', 'opacityOut', 'emptyState', 'emptyDrop', 'emptyPreset', 'zoomHint', 'zoomHintBtn', 'zoomHintWalk', 'walkBtn', 'live', 'downtownBtn'];
   for (const id of ids) els[id] = $(id);
   renderChips();
   renderAbout();
@@ -1577,6 +1672,8 @@ function bindUI() {
   els.sheetToggle.addEventListener('click', () => openSheet(els.panel.dataset.open !== 'true'));
   els.zoomHintBtn.addEventListener('click', flyDowntown);
   els.downtownBtn.addEventListener('click', flyDowntown);
+  els.walkBtn.addEventListener('click', walkAround);
+  els.zoomHintWalk.addEventListener('click', walkAround);
   els.opacity.addEventListener('input', () => {
     const o = Number(els.opacity.value) / 100;
     els.opacityOut.textContent = `${els.opacity.value}%`;
@@ -1635,7 +1732,7 @@ function boot() {
   // Test and debugging hook.
   window.__megacity = {
     state, map, get detail() { return detailLayer; }, generate, cancel, addPin, applyPreset, parseHash, clusterPins, compareToState,
-    setTheme, openAttraction, closeAttraction, floorArea, US, CONFIG, compareArea, demandFor, mixParams, layoutAttractionMarkers,
+    setTheme, openAttraction, closeAttraction, floorArea, US, CONFIG, BUILD, walkAround, showBuilding, get relief() { return reliefLayer; }, compareArea, demandFor, mixParams, layoutAttractionMarkers,
   };
 }
 

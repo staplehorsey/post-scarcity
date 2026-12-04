@@ -11,6 +11,7 @@ import { spawn, execSync } from 'node:child_process';
 import { existsSync, mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
+import zlib from 'node:zlib';
 import { ATTRACTIONS } from '../src/data/attractions.js';
 import { US, TOWER, SCENARIOS } from '../src/presets.js';
 import { CONFIG } from '../src/config.js';
@@ -106,6 +107,9 @@ async function run(vp, label) {
   // ---- scenario chips
   const chips = await page.locator('#chips .chip').count();
   check(chips === 4, `four scenario chips (got ${chips})`);
+  const dflt = await page.evaluate(() => ({ mode: window.__megacity.state.scenario.mode, checked: document.querySelector('input[name=sqft]:checked')?.value, first: document.querySelector('#chips .chip')?.dataset.chip, note: document.getElementById('scenarioNote').textContent, hash: location.hash, opts: (({ zoomSnap, zoomDelta, maxZoom }) => ({ zoomSnap, zoomDelta, maxZoom }))(window.__megacity.map.options), layers: document.querySelectorAll('.leaflet-control-layers').length }));
+  check(dflt.mode === 'hh' && dflt.checked === 'hh' && dflt.first === 'hh' && /s=hh/.test(dflt.hash) && /21% for lifts, stairs, corridors and structure/.test(dflt.note), 'the per-household budget is the default scenario, first in the list, with its allowance line');
+  check(dflt.opts.zoomSnap === 0.25 && dflt.opts.zoomDelta === 0.5 && dflt.opts.maxZoom === 19 && dflt.layers === 0, `fractional zoom to level 19 (snap ${dflt.opts.zoomSnap}); no layer switcher`);
   check(await page.evaluate(() => Number(document.getElementById('floors').value)) === 30, 'default average height is 30 floors');
   await inPanel('#chips');
   await page.locator('.chip:has(input[value=hh])').click();
@@ -249,6 +253,7 @@ async function run(vp, label) {
   // markers are thinned by zoom, so count by kind among those on the map
   const onMap = (type) => page.evaluate((type) => { const m = window.__megacity; return m.state.attrMarkers.filter((x) => m.map.hasLayer(x.marker) && (!type || x.a.type === type)).length; }, type);
   const first = legend[0];
+  await page.waitForTimeout(500); // the sheet and the first fit have settled
   const before = { all: await onMap(), mine: await onMap(first.type) };
   await page.locator(`.legend__btn[data-type="${first.type}"]`).click();
   check(before.mine > 0 && await page.getAttribute(`.legend__btn[data-type="${first.type}"]`, 'aria-pressed') === 'false' && (await onMap(first.type)) === 0 && (await onMap()) >= before.all - before.mine, `legend filter hides the "${first.type}" markers (${before.mine} on the map at this zoom)`);
@@ -349,12 +354,69 @@ async function run(vp, label) {
     const p = v.attractionLatLng({ gx: (best % r.w) + 0.5, gy: Math.floor(best / r.w) + 0.5 });
     return { lat: p.lat, lon: p.lng };
   });
-  for (const z of [12, 13, 14, 15, 16]) {
+  for (const z of [11, 11.5, 12.25, 13, 13.25, 14, 15, 16, 17, 18, 19]) {
     await page.evaluate(({ lat, lon, z }) => window.__megacity.map.setView([lat, lon], z, { animate: false }), { ...ll, z });
     await page.waitForTimeout(900);
-    const t = z >= 13 ? await redrawTimes(page, `${label} day z${z}`) : null;
-    if (z >= 14) check(t.towers > 0, `towers drawn at zoom ${z}`);
+    const t = await redrawTimes(page, `${label} day z${z}`, 5);
+    if (z >= 13) check(t.towers > 0, `buildings drawn at zoom ${z}`);
+    if (z === 12.25) check(await page.evaluate(() => window.__megacity.map.getZoom()) === 12.25, 'the map rests at fractional zooms (12.25)');
     await page.screenshot({ path: join(out, `${label}-3-z${z}.png`) });
+  }
+  // ---- one building: hover outlines it, a click opens its own card
+  if (!mobile) {
+    await page.evaluate(({ lat, lon }) => window.__megacity.map.setView([lat, lon], 16, { animate: false }), ll);
+    await page.waitForTimeout(900);
+    const pick = await page.evaluate(() => {
+      const d = window.__megacity.detail, pk = d._picks[0], cx = 840, cy = 430;
+      let b = -1, bd = 1e9;
+      for (let q = 0; q < pk.n; q++) { const t = pk.chunks[pk.ci[q]].t; if (t[pk.off[q] + 14] === -1) continue; const dx = pk.x[q] - d._pad.x - cx, dy = pk.y[q] - d._pad.y - cy; if (dx * dx + dy * dy < bd) { bd = dx * dx + dy * dy; b = q; } }
+      const t = pk.chunks[pk.ci[b]].t, o = pk.off[b];
+      const info = pk.city.buildingInfo(t, o);
+      return { x: pk.x[b] - d._pad.x, y: pk.y[b] - d._pad.y - pk.h[b] * 0.6, id: info.id, floors: info.floors, people: info.people, households: info.households, heightM: info.heightM, district: info.district, type: info.type.label, n: pk.n, blockPeople: info.block.people };
+    });
+    await page.mouse.move(pick.x, pick.y);
+    await page.waitForTimeout(250);
+    const hov = await page.evaluate(() => { const d = window.__megacity.detail, c = d._hover, px = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 3; i < px.length; i += 16) if (px[i]) n++; return { over: document.getElementById('map').classList.contains('is-over-building'), key: d._hoverKey, inked: n }; });
+    check(hov.over && hov.key === pick.id && hov.inked > 20, `hover outlines one building (${pick.id}) of the ${pick.n} on screen`);
+    await page.mouse.click(pick.x, pick.y);
+    await page.waitForTimeout(500);
+    const cardB = await page.evaluate(() => { const el = document.querySelector('.bcard'); return el ? { id: el.dataset.building, text: el.textContent.replace(/\s+/g, ' '), block: el.querySelector('[data-part=block]').textContent.replace(/\s+/g, ' ') } : null; });
+    check(cardB && cardB.id === pick.id && cardB.text.includes(pick.type), `a click opens that building's card (${pick.type})`);
+    const nf = (v) => Math.round(v).toLocaleString('en-US');
+    check(cardB && cardB.text.includes(`${nf(pick.floors)} floors`) && cardB.text.includes(`${nf(pick.heightM)} m`) && cardB.text.includes(`${nf(pick.heightM * 3.28084)} ft`), `card: height in floors, m and ft (${nf(pick.floors)} floors, ${nf(pick.heightM)} m)`);
+    check(cardB && cardB.text.includes(`${nf(pick.households)} households`) && cardB.text.includes(`${nf(pick.people)} people`) && Math.abs(pick.people - pick.floors * 25000 / 4500) < 1, `card: its own households and people (${nf(pick.households)} / ${nf(pick.people)} = ${pick.floors} floors x 25,000 sq ft / 4,500)`);
+    check(cardB && /Ground floor/.test(cardB.text) && /Footprint/.test(cardB.text) && /Neighborhood/.test(cardB.text) && /Nearest large park/.test(cardB.text) && /To water/.test(cardB.text) && /Elevation/.test(cardB.text), 'card: footprint, ground floor, neighborhood, nearest park, water, elevation');
+    check(cardB && /^This block \(one \d+ m map cell, all its buildings together\)/.test(cardB.block.trim()) && pick.people < pick.blockPeople, 'cell totals appear only as "This block", clearly labelled');
+    await page.screenshot({ path: join(out, `${label}-4b-building-card.png`) });
+    await page.evaluate(() => window.__megacity.map.closePopup());
+    // people in the buildings add up to the engine's people for the same cells
+    const sum = await page.evaluate(() => {
+      const v = window.__megacity.state.views[0], r = v.result, w = r.w;
+      let best = 0, bf = -1; for (let i = 0; i < w * r.h; i++) if (r.kind[i] === 1 && r.floors[i] > bf) { bf = r.floors[i]; best = i; }
+      const out = [];
+      for (const [dx, dy, half] of [[0, 0, 20], [35, 30, 20], [-45, 15, 20]]) {
+        const cx = (best % w) + dx, cy = ((best / w) | 0) + dy; let eng = 0;
+        for (let y = cy - half; y <= cy + half; y++) for (let x = cx - half; x <= cx + half; x++) { const i = y * w + x; if (r.kind[i] === 1) eng += (r.towers[i] * r.floors[i] * v.platefM2) / (v.sqftPerPerson * 0.09290304); }
+        const bs = v.buildingsInCells(cx - half, cy - half, cx + half, cy + half); let ppl = 0; const ids = new Set();
+        for (const { t, o } of bs) { const b = v.buildingInfo(t, o); ppl += b.people; ids.add(b.id); }
+        out.push({ eng, ppl, n: bs.length, unique: ids.size });
+      }
+      return out;
+    });
+    for (const sm of sum) check(sm.eng > 0 && Math.abs(sm.ppl / sm.eng - 1) <= 0.02 && sm.unique === sm.n, `people in ${sm.n} buildings over 41 x 41 cells: ${nf(sm.ppl)} vs the engine's ${nf(sm.eng)} (${((sm.ppl / sm.eng - 1) * 100).toFixed(2)}%); ids are unique`);
+    // walk around: one flight down to street level, then the arrow keys pan
+    await page.evaluate(() => window.__megacity.map.setView(window.__megacity.state.pins[0].marker.getLatLng(), 9, { animate: false }));
+    await page.waitForTimeout(600);
+    await inPanel('#walkBtn');
+    await page.click('#walkBtn');
+    await page.waitForFunction(() => window.__megacity.map.getZoom() === window.__megacity.CONFIG.render.streetZoom, null, { timeout: 30000 });
+    await page.waitForTimeout(900);
+    const c1 = await page.evaluate(() => ({ lng: window.__megacity.map.getCenter().lng, focus: document.activeElement === window.__megacity.map.getContainer(), n: window.__megacity.detail.lastTowerCount }));
+    await page.keyboard.press('ArrowRight'); await page.keyboard.press('ArrowRight');
+    await page.waitForTimeout(700);
+    const c2 = await page.evaluate(() => window.__megacity.map.getCenter().lng);
+    check(c1.focus && c1.n > 0 && c2 > c1.lng, `Walk around flies to street level (zoom 17.5, ${c1.n} buildings in view); the arrow keys walk`);
+    await page.screenshot({ path: join(out, `${label}-4c-street.png`) });
   }
   // night look, same place
   await page.evaluate(() => window.__megacity.setTheme('night'));
@@ -374,7 +436,7 @@ async function run(vp, label) {
   const c = !mobile ? { x: box.x + box.width / 2 + 60, y: box.y + box.height / 2 + 60 } : { x: box.x + box.width / 2 + 30, y: box.y + box.height * 0.3 };
   await page.mouse.click(c.x, c.y);
   await page.waitForTimeout(400);
-  check((await page.isVisible('.cell-pop')) || (await page.isVisible('#attrCard')), 'inspector opens on a map click');
+  check((await page.isVisible('.cell-pop')) || (await page.isVisible('#attrCard')), 'a map click opens a card (building, block or attraction)');
   await page.screenshot({ path: join(out, `${label}-4-inspect.png`) });
 
   check(errors.length === 0, `no console errors${errors.length ? ': ' + errors.join(' | ') : ''}`);
@@ -504,7 +566,9 @@ async function runLive() {
   const base = await read();
   check((await page.locator('#park').getAttribute('min')) === '5' && (await page.locator('#park').getAttribute('max')) === '40' && base.out === '14%', 'park coverage slider: 5 to 40%, default 14%');
   check(Math.abs(base.park - 0.14) <= 0.015 && /14% of land/.test(base.tiles.parks), `park share at 14%: ${(base.park * 100).toFixed(1)}% built, tile "${base.tiles.parks}"`);
+  await page.waitForTimeout(900); // let the first fit settle
   await page.evaluate(() => window.__megacity.map.setZoom(10, { animate: false }));
+  await page.waitForTimeout(300);
   let prev = base;
   for (const pct of [8, 30]) {
     const r = await regrown(() => setRange('park', pct));
@@ -564,6 +628,261 @@ async function runLive() {
   await browser.close();
 }
 
+// Real mode (no ?synthetic=1) against mocked Terrarium tiles: the base map is our own relief,
+// nothing is requested from imagery or map hosts, and a city grows on the mocked terrain.
+function pngRGBA(rgba, w, h) {
+  const crc32 = (buf) => { let crc = ~0; for (let n = 0; n < buf.length; n++) { let c = (crc ^ buf[n]) & 0xff; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; crc = (crc >>> 8) ^ c; } return ~crc >>> 0; };
+  const raw = Buffer.alloc((w * 4 + 1) * h);
+  for (let y = 0; y < h; y++) rgba.copy(raw, y * (w * 4 + 1) + 1, y * w * 4, (y + 1) * w * 4);
+  const chunk = (type, data) => { const len = Buffer.alloc(4); len.writeUInt32BE(data.length); const td = Buffer.concat([Buffer.from(type), data]); const crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(td)); return Buffer.concat([len, td, crc]); };
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 6;
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw, { level: 1 })), chunk('IEND', Buffer.alloc(0))]);
+}
+function mockElevation(u, v) { // a made-up world: a broad land mass with hills, sea around it, one level lake
+  const dx = (u - 0.1625) * 900, dy = (v - 0.3905) * 900; // centred near 36.3 N, 121.5 W
+  const rr = Math.hypot(dx, dy);
+  let e = 900 * (1 - rr / 2.2) + 260 * Math.sin(dx * 9) * Math.cos(dy * 7) + 120 * Math.sin(dx * 31 + dy * 17);
+  if (Math.hypot(dx - 0.35, dy + 0.2) < 0.09) e = 310; // a lake
+  return e;
+}
+async function runRelief() {
+  console.log('\n== relief base map (real mode, mocked elevation tiles)');
+  const browser = await chromium.launch();
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  const errors = [];
+  watchConsole(page, errors, []);
+  const hosts = new Set(); let maxZ = 0, served = 0;
+  page.on('request', (r) => { try { const h = new URL(r.url()).hostname; if (h !== 'localhost') hosts.add(h); } catch {} });
+  await page.route('**/elevation-tiles-prod/terrarium/**', (route) => {
+    const m = route.request().url().match(/terrarium\/(\d+)\/(\d+)\/(\d+)\.png/), z = +m[1], x = +m[2], y = +m[3], n = 2 ** z;
+    maxZ = Math.max(maxZ, z); served++;
+    const rgba = Buffer.alloc(256 * 256 * 4);
+    for (let py = 0; py < 256; py++) for (let px = 0; px < 256; px++) { const e = mockElevation((x + (px + 0.5) / 256) / n, (y + (py + 0.5) / 256) / n) + 32768, o = (py * 256 + px) * 4; rgba[o] = Math.floor(e / 256); rgba[o + 1] = Math.floor(e) % 256; rgba[o + 2] = Math.floor((e - Math.floor(e)) * 256); rgba[o + 3] = 255; }
+    route.fulfill({ status: 200, contentType: 'image/png', headers: { 'access-control-allow-origin': '*' }, body: pngRGBA(rgba, 256, 256) });
+  });
+  await page.goto(`http://localhost:${PORT}/tests/local.html`);
+  await page.waitForFunction(() => document.body.dataset.status === 'idle');
+  await page.evaluate(() => window.__megacity.map.setView([36.3, -121.5], 8, { animate: false }));
+  await page.waitForFunction(() => window.__megacity.relief && window.__megacity.relief.loaded >= 8, null, { timeout: 60000 });
+  await page.waitForTimeout(1500);
+  const tileStats = () => page.evaluate(() => {
+    let land = 0, sea = 0, n = 0, lum = 0;
+    for (const c of document.querySelectorAll('.relief-layer canvas')) { const d = c.getContext('2d').getImageData(0, 0, 256, 256).data; for (let i = 0; i < d.length; i += 4 * 97) { n++; lum += d[i] + d[i + 1] + d[i + 2]; if (d[i + 2] > d[i] + 25) sea++; else land++; } }
+    return { land, sea, n, lum: lum / (3 * n), tiles: document.querySelectorAll('.relief-layer canvas').length };
+  });
+  const day = await tileStats();
+  const ui = await page.evaluate(() => ({ switcher: document.querySelectorAll('.leaflet-control-layers').length, imgs: document.querySelectorAll('.leaflet-tile-pane img').length, attrib: document.querySelector('.leaflet-control-attribution').textContent, credits: document.querySelector('.credits').textContent }));
+  check(day.tiles >= 8 && day.land > 50 && day.sea > 50, `the base map is shaded on canvas tiles: ${day.tiles} tiles, land and sea both drawn`);
+  check(ui.switcher === 0 && ui.imgs === 0, 'no layer switcher and no image tiles');
+  check(/^Leaflet \| Elevation: AWS Terrain Tiles/.test(ui.attrib.trim()) && !/Esri|CARTO|OpenStreetMap|OpenTopoMap|Maxar/i.test(ui.attrib + ui.credits), `attribution credits the elevation data only: "${ui.attrib.trim()}"`);
+  await page.screenshot({ path: join(out, 'relief-1-day-z8.png') });
+  await page.evaluate(() => window.__megacity.map.setView([36.3, -121.5], 14.5, { animate: false }));
+  await page.waitForTimeout(2500);
+  check(maxZ <= CONFIG.relief.nativeZoom, `at zoom 14.5 no elevation tile deeper than zoom ${CONFIG.relief.nativeZoom} is requested (deepest ${maxZ}); closer views are resampled`);
+  await page.screenshot({ path: join(out, 'relief-2-day-z14.png') });
+  await page.evaluate(() => { window.__megacity.map.setView([36.3, -121.5], 8, { animate: false }); window.__megacity.setTheme('night'); });
+  await page.waitForTimeout(2500);
+  const night = await tileStats();
+  check(night.lum < day.lum * 0.5, `the night look redraws the relief dark (mean ${day.lum.toFixed(0)} -> ${night.lum.toFixed(0)})`);
+  await page.screenshot({ path: join(out, 'relief-3-night.png') });
+  await page.evaluate(() => window.__megacity.setTheme('day'));
+  // grow a small city on it: the real terrain loader, the worker and the water-only overlay
+  await page.evaluate(() => { const m = window.__megacity; m.state.scenario.population = 2e6; document.getElementById('population').value = '2,000,000'; m.addPin({ lat: 36.3, lon: -121.5, name: 'Mockton' }); m.generate(); });
+  await page.waitForFunction(() => document.body.dataset.status === 'running');
+  await page.waitForFunction(DONE, null, { timeout: 300000 });
+  const grown = await page.evaluate(() => { const m = window.__megacity; return { status: document.body.dataset.status, err: document.getElementById('errorBox').textContent, land: m.state.lastRun?.results[0].stats.total.landKm2, source: m.state.views[0]?.grid.meta?.source, terrain: document.querySelectorAll('.terrain-overlay').length, head: document.getElementById('statsHeadline').textContent }; });
+  check(grown.status === 'done' && grown.land > 20 && grown.source === 'terrarium' && grown.terrain === 1, `a city grows on the relief map from the same tiles (${grown.land ? grown.land.toFixed(0) : '?'} km²; "${grown.head}")${grown.err ? ' ' + grown.err : ''}`);
+  await page.waitForTimeout(1500);
+  await page.screenshot({ path: join(out, 'relief-4-city.png') });
+  const bad = [...hosts].filter((h) => /arcgis|carto|opentopomap|openstreetmap|tile\./i.test(h));
+  check(bad.length === 0 && [...hosts].every((h) => h === 's3.amazonaws.com'), `the only outside host contacted is the elevation tile host (${[...hosts].join(', ') || 'none'}); ${served} tiles served`);
+  check(errors.length === 0, `no console errors${errors.length ? ': ' + errors.join(' | ') : ''}`);
+  await browser.close();
+}
+
+// Cache-busting, the theme rule, the skyline setting and the densest block by day and by night.
+async function runBuild() {
+  console.log('\n== build version, theme, skyline, the densest block');
+  const browser = await chromium.launch();
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  const errors = [];
+  watchConsole(page, errors, []);
+  let urls = [];
+  page.on('request', (r) => { if (/\/src\//.test(r.url())) urls.push(r.url()); });
+  const HASH = '#p=36.27,-121.81,100,Big+Sur&f=30&pop=40000000';
+  await page.goto(`${BASE}${HASH}`);
+  await page.waitForFunction(DONE, null, { timeout: 300000 });
+  await page.waitForTimeout(900);
+  const build = await page.evaluate(() => ({ b: window.__megacity.BUILD, meta: document.querySelector('meta[http-equiv="Cache-Control"]')?.content, about: document.querySelector('.about__build')?.textContent, map: !!document.querySelector('script[type=importmap]') }));
+  const own = (list) => list.filter((u) => /\/src\/[^?]*\.(js|css)/.test(u) && !/vendor|homes|ski\.css/.test(u));
+  const unversioned = (list, b) => own(list).filter((u) => !u.endsWith(`?v=${b}`) && !/\/src\/(worker|growth|geo|config|presets|data\/madrid|data\/attractions)\.js$/.test(u));
+  check(build.b && build.b !== 'dev' && build.meta === 'no-cache' && build.about === `Build ${build.b}` && build.map, `build ${build.b}: no-cache page, import map, version shown in About the numbers`);
+  check(own(urls).length >= 12 && unversioned(urls, build.b).length === 0, `the stylesheet, the entry and every module the page imports carry ?v=${build.b} (${own(urls).length} requests${unversioned(urls, build.b).length ? '; not: ' + unversioned(urls, build.b).join(', ') : ''})`);
+  check(urls.some((u) => u.endsWith(`worker.js?v=${build.b}`)), 'the worker is started from a versioned URL');
+  const reloads = urls.filter((u) => /\/src\/(growth|geo|config|presets)\.js$/.test(u)).length;
+  check(reloads >= 4 && (await page.evaluate(() => localStorage.getItem('megacity-build'))) === build.b, `a new build re-fetches the worker's modules past the cache once (${reloads} plain requests), then remembers the build`);
+  // a different BUILD in the page forces a fresh load of everything
+  urls = [];
+  await page.route('**/tests/local.html*', async (route) => { const res = await route.fetch(); route.fulfill({ response: res, body: (await res.text()).replace(`'${build.b}'`, "'next-build'") }); });
+  await page.goto('about:blank');
+  await page.goto(`${BASE}${HASH}&t=night`);
+  await page.waitForFunction(DONE, null, { timeout: 300000 });
+  const b2 = await page.evaluate(() => window.__megacity.BUILD);
+  check(b2 === 'next-build' && own(urls).length >= 12 && unversioned(urls, 'next-build').length === 0 && urls.filter((u) => /\/src\/(growth|geo)\.js$/.test(u)).length >= 2, 'changing BUILD changes every URL: nothing of the old build can be served from cache');
+  // theme: day unless the link or the toggle says otherwise; nothing else changes it
+  check(await page.evaluate(() => document.documentElement.dataset.theme) === 'night' && /t=night/.test(page.url()), 'a link with t=night opens in the night look');
+  await page.unroute('**/tests/local.html*');
+  await page.goto('about:blank');
+  // failing elevation tiles (real mode) must not switch the look
+  await page.route('**/elevation-tiles-prod/**', (r) => r.abort());
+  const errs2 = [];
+  const p2 = await browser.newPage({ viewport: { width: 900, height: 700 } });
+  await p2.route('**/elevation-tiles-prod/**', (r) => r.abort());
+  await p2.goto(`http://localhost:${PORT}/tests/local.html`);
+  await p2.waitForFunction(() => document.body.dataset.status === 'idle');
+  await p2.waitForTimeout(2500);
+  check(await p2.evaluate(() => document.documentElement.dataset.theme === 'day' && window.__megacity.relief.failed > 0 && !/t=night/.test(location.hash)), 'with every base-map tile failing the look stays day: only the toggle changes the theme');
+  await p2.close();
+  await page.goto(`${BASE}${HASH}`);
+  await page.waitForFunction(DONE, null, { timeout: 300000 });
+  check(await page.evaluate(() => document.documentElement.dataset.theme) === 'day', 'day is the default look');
+  await page.waitForTimeout(900); // the fit after growing has settled
+  // skyline: gentle by default; the densest block shows ground by day and by night
+  const sky = await page.evaluate(() => { const m = window.__megacity, T = m.state.lastRun.results[0].stats.total; return { sel: document.getElementById('skyline').value, max: T.maxFloors, mean: T.meanFloors, opts: [...document.getElementById('skyline').options].map((o) => o.value).join(',') }; });
+  check(sky.sel === 'gentle' && sky.opts === 'gentle,varied,dramatic' && sky.max <= 60 && Math.abs(sky.mean - 30) < 1.5, `skyline "gentle" by default: tallest block averages ${sky.max} floors at a mean of ${sky.mean.toFixed(1)}`);
+  const dense = await page.evaluate(() => {
+    const m = window.__megacity, v = m.state.views[0], r = v.result; let best = 0, bf = -1;
+    for (let i = 0; i < r.w * r.h; i++) if (r.kind[i] === 1 && r.floors[i] > bf) { bf = r.floors[i]; best = i; }
+    const p = v.attractionLatLng({ gx: (best % r.w) + 0.5, gy: Math.floor(best / r.w) + 0.5 });
+    return { lat: p.lat, lon: p.lng };
+  });
+  const look = async (name) => {
+    await page.evaluate(({ lat, lon }) => window.__megacity.map.setView([lat, lon], 16, { animate: false }), dense);
+    await page.waitForTimeout(1200);
+    await page.screenshot({ path: join(out, `dense-${name}-z16.png`) });
+    return page.evaluate(() => {
+      const d = window.__megacity.detail, c = d._canvas, px = c.getContext('2d').getImageData(c.width * 0.4, c.height * 0.25, c.width * 0.45, c.height * 0.5).data;
+      let n = 0, green = 0, black = 0, lum = 0;
+      for (let i = 0; i < px.length; i += 4 * 7) { n++; const R = px[i], G = px[i + 1], B = px[i + 2], L = (R + G + B) / 3; lum += L; if (G > R + 6 && G > B + 6) green++; if (L < 24) black++; }
+      // gaps between neighbouring buildings (wings left out), from the same records the picture is drawn from
+      const pk = d._picks[0]; let touching = 0, pairs = 0, minGap = 1e9, tallest = 0;
+      const mine = []; for (let q = 0; q < pk.n; q++) { const t = pk.chunks[pk.ci[q]].t, o = pk.off[q]; if (t[o + 14] !== -1) { mine.push({ x: t[o], y: t[o + 1], r: Math.max(t[o + 3], t[o + 4]), f: t[o + 5], cm: pk.chunks[pk.ci[q]].cellM }); tallest = Math.max(tallest, t[o + 5]); } }
+      for (let a = 0; a < mine.length; a++) for (let b = a + 1; b < mine.length; b++) { const dist = Math.hypot(mine[a].x - mine[b].x, mine[a].y - mine[b].y) * mine[a].cm; if (dist > 140) continue; pairs++; const gap = dist - mine[a].r - mine[b].r; if (gap < minGap) minGap = gap; if (gap < 4) touching++; }
+      return { green: green / n, black: black / n, lum: lum / n, buildings: mine.length, pairs, touching, minGap, tallest };
+    });
+  };
+  const dayL = await look('day');
+  check(dayL.buildings > 100 && dayL.green > 0.3 && dayL.touching / Math.max(1, dayL.pairs) < 0.03, `densest block by day: ${dayL.buildings} buildings, tallest ${dayL.tallest} floors, ${(dayL.green * 100).toFixed(0)}% of the view planted, ${dayL.touching} of ${dayL.pairs} neighbouring pairs closer than 4 m`);
+  await page.evaluate(() => window.__megacity.setTheme('night'));
+  await page.waitForTimeout(900);
+  const nightL = await look('night');
+  check(nightL.green > 0.18 && nightL.black < 0.05 && nightL.lum > 38 && nightL.lum < 150, `the same block by night: ${(nightL.green * 100).toFixed(0)}% of the view planted, ${(nightL.black * 100).toFixed(1)}% near-black, mean brightness ${nightL.lum.toFixed(0)} of 255 (moonlit, not black slabs, not a carpet of light)`);
+  check(/t=night/.test(page.url()), 'the toggle\'s choice is kept in the link');
+  await page.evaluate(() => window.__megacity.setTheme('day'));
+  await page.waitForTimeout(600);
+  // ---- no flash: through a zoom animation the city stays on screen, frame by frame
+  for (const [z0, z1] of [[9.5, 11], [12.5, 13.75], [15, 16.5], [16, 14.5]]) {
+    await page.evaluate(({ dense, z0 }) => window.__megacity.map.setView([dense.lat, dense.lon], z0, { animate: false }), { dense, z0 });
+    await page.waitForTimeout(1000);
+    const frames = await page.evaluate(({ z1 }) => new Promise((resolve) => {
+      const m = window.__megacity, d = m.detail, c = d._canvas, box = m.map.getContainer().getBoundingClientRect();
+      const probes = []; for (let a = -2; a <= 2; a++) for (let b = -2; b <= 2; b++) probes.push([box.left + box.width / 2 + a * 14, box.top + box.height / 2 + b * 14]); // 25 points around the densest block
+      let baseline = -1;
+      const out = { frames: 0, bare: 0, hidden: 0, scales: new Set() };
+      let done = false;
+      m.map.once('zoomend', () => { done = true; });
+      const tick = () => {
+        out.frames++;
+        const r = c.getBoundingClientRect(), vis = getComputedStyle(c).visibility !== 'hidden' && r.width > 0;
+        if (!vis) out.hidden++;
+        else {
+          out.scales.add((r.width / c.offsetWidth).toFixed(2));
+          const ctx = c.getContext('2d');
+          let city = 0;
+          for (const [X, Y] of probes) { // the canvas pixel now under this screen point
+            const cx = Math.round(((X - r.left) / r.width) * c.width), cy = Math.round(((Y - r.top) / r.height) * c.height);
+            if (cx >= 0 && cy >= 0 && cx < c.width && cy < c.height && ctx.getImageData(cx, cy, 1, 1).data[3] >= 200) city++;
+          }
+          // the first frame sets the baseline (a few probes may sit on a pond or an unbuilt slope)
+          if (baseline < 0) baseline = city; else if (city < baseline - 4 || city < 15) out.bare++;
+        }
+        if (done) resolve({ frames: out.frames, bare: out.bare, hidden: out.hidden, scales: out.scales.size }); else requestAnimationFrame(tick);
+      };
+      m.map.setZoom(z1, { animate: true });
+      requestAnimationFrame(tick);
+    }), { z1 });
+    frames.backstop = await page.evaluate(() => { const el = document.querySelector('.city-backstop'); return !!el && getComputedStyle(el).visibility !== 'hidden'; });
+    check(frames.frames >= 4 && frames.hidden === 0 && frames.bare === 0 && frames.scales >= 2 && frames.backstop, `zoom ${z0} -> ${z1}: ${frames.frames} frames sampled mid-animation, the city canvas is never hidden and the probes inside the city stay city pixels (${frames.bare} frames with bare ground); the raster backstop lies under it: ${frames.backstop}`);
+  }
+  // ---- nothing clips: footprints against footprints, lanes, parks, water and recreation grounds
+  const clip = await page.evaluate(() => {
+    const m = window.__megacity, v = m.state.views[0], r = v.result, w = r.w, h = r.h; v.blockSetup();
+    const CS = v.chunkSpan, TREC = 16, laneHalf = m.CONFIG.render.laneWidthM / 2;
+    let best = 0, bf = -1; for (let i = 0; i < w * h; i++) if (r.kind[i] === 1 && r.floors[i] > bf) { bf = r.floors[i]; best = i; }
+    const c0x = Math.floor((best % w) / CS), c0y = Math.floor(((best / w) | 0) / CS);
+    const corners = (b) => [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([u, q]) => [b.x + u * b.hu * b.ca - q * b.hv * b.sa, b.y + u * b.hu * b.sa + q * b.hv * b.ca]);
+    const sat = (A, B) => { // rotated rectangles, metres
+      for (const P of [A, B]) for (let k = 0; k < 2; k++) {
+        const ax = k ? -P.sa : P.ca, ay = k ? P.ca : P.sa;
+        let a0 = 1e9, a1 = -1e9, b0 = 1e9, b1 = -1e9;
+        for (const [x, y] of corners(A)) { const t = x * ax + y * ay; a0 = Math.min(a0, t); a1 = Math.max(a1, t); }
+        for (const [x, y] of corners(B)) { const t = x * ax + y * ay; b0 = Math.min(b0, t); b1 = Math.max(b1, t); }
+        if (a1 <= b0 || b1 <= a0) return false;
+      }
+      return true;
+    };
+    const out = { chunks: 0, buildings: 0, bb: 0, lane: 0, land: 0, pairs: 0, lanePts: 0 };
+    for (const [dx, dy] of [[0, 0], [1, 0], [0, 1], [-2, 1], [3, -2], [-4, -3], [5, 4], [2, 6], [-6, 2], [7, -5], [-3, 7], [9, 1]]) {
+      const ch = v.getChunk(c0x + dx, c0y + dy), t = ch.t, cm = ch.cellM;
+      if (!ch.n) continue;
+      out.chunks++;
+      const B = [];
+      for (let o = 0; o < t.length; o += TREC) B.push({ x: t[o] * cm, y: t[o + 1] * cm, gx: t[o], gy: t[o + 1], ca: Math.cos(t[o + 2]), sa: Math.sin(t[o + 2]), hu: t[o + 3], hv: t[o + 4], round: t[o + 6] === 3, wing: t[o + 14] === -1, o });
+      out.buildings += B.length;
+      for (let a = 0; a < B.length; a++) {
+        const A = B[a];
+        for (let b = a + 1; b < B.length; b++) {
+          const C = B[b];
+          if (Math.abs(A.x - C.x) > 160 || Math.abs(A.y - C.y) > 160) continue;
+          if ((C.wing && C.o === A.o + TREC) ) continue; // a building and its own wing touch by design
+          out.pairs++;
+          if (A.round && C.round ? Math.hypot(A.x - C.x, A.y - C.y) < A.hu + C.hu : sat(A, C)) out.bb++;
+        }
+        // land use under the footprint: all four corners and the centre on building land
+        for (const [x, y] of [...corners(A), [A.x, A.y]]) { const gx = x / cm, gy = y / cm; if (gx < 0 || gy < 0 || gx >= w || gy >= h || r.kind[(gy | 0) * w + (gx | 0)] !== 1 || v.grid.water[(gy | 0) * w + (gx | 0)]) { out.land++; break; } }
+      }
+      // lanes and footpaths: points every few metres along each, against every footprint grown by half a lane
+      const ln = ch.l;
+      for (let o = 0; o < ln.length;) {
+        const type = ln[o], np = ln[o + 1], base = o + 2; o = base + np * 2;
+        if (type === 2) continue;
+        for (let j = 0; j < np - 1; j++) {
+          const x0 = ln[base + j * 2] * cm, y0 = ln[base + j * 2 + 1] * cm, x1 = ln[base + j * 2 + 2] * cm, y1 = ln[base + j * 2 + 3] * cm;
+          const n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 4));
+          for (let q = 0; q <= n; q++) {
+            const px = x0 + ((x1 - x0) * q) / n, py = y0 + ((y1 - y0) * q) / n; out.lanePts++;
+            for (const A of B) { const ddx = px - A.x, ddy = py - A.y; if (Math.abs(ddx) > 80 || Math.abs(ddy) > 80) continue; const u = ddx * A.ca + ddy * A.sa, q2 = -ddx * A.sa + ddy * A.ca; if (Math.abs(u) < A.hu + (type === 0 ? laneHalf : 1) && Math.abs(q2) < A.hv + (type === 0 ? laneHalf : 1)) { out.lane++; break; } }
+          }
+        }
+      }
+    }
+    return out;
+  });
+  check(clip.chunks >= 8 && clip.buildings > 3000 && clip.bb === 0, `no building overlaps another: ${clip.buildings} footprints in ${clip.chunks} chunks, ${clip.pairs} neighbouring pairs, ${clip.bb} overlaps`);
+  check(clip.lane === 0, `no building stands on a lane or footpath: ${clip.lanePts} lane points tested, ${clip.lane} inside a footprint`);
+  check(clip.land === 0, `no footprint crosses a park, water or a recreation ground (${clip.land} do)`);
+  // dramatic, through the Advanced control: a taller core on the same land
+  await page.evaluate(() => { window.__run0 = window.__megacity.state.lastRun; });
+  const land0 = await page.evaluate(() => window.__megacity.state.lastRun.results[0].stats.total.landKm2);
+  await page.locator('#advanced > summary').click();
+  await page.selectOption('#skyline', 'dramatic');
+  await page.waitForFunction(() => window.__megacity.state.lastRun !== window.__run0 && document.body.dataset.status === 'done', null, { timeout: 300000 });
+  const dram = await page.evaluate(() => { const T = window.__megacity.state.lastRun.results[0].stats.total; return { max: T.maxFloors, land: T.landKm2, url: location.hash }; });
+  check(dram.max > 100 && Math.abs(dram.land - land0) / land0 < 0.01 && /sk=dramatic/.test(dram.url), `skyline "dramatic" regrows with a ${dram.max}-floor core on the same land`);
+  check(errors.length === 0, `no console errors${errors.length ? ': ' + errors.join(' | ') : ''}`);
+  await browser.close();
+}
+
 async function runPreset() {
   console.log('\n== preset: Bay Area spillover (2 pins), households scenario at night');
   const browser = await chromium.launch();
@@ -587,7 +906,7 @@ async function runPreset() {
     const land = ((towers * TOWER.landM2) / 1e6 + ui.attr) / (1 - 0.14);
     console.log(`   by hand: ${(sqft / 1e9).toFixed(1)} billion sq ft / (40 x 25,000) = ${Math.round(towers).toLocaleString('en-US')} towers; (${Math.round(towers * TOWER.landM2 / 1e6)} + ${ui.attr.toFixed(0)}) / 0.86 = ${Math.round(land).toLocaleString('en-US')} km²`);
     check(Math.abs(ui.towers - towers) / towers < 0.006 && ui.tTowers === `${(Math.round(towers / 1e5) / 10)}M`, `towers: by hand ${Math.round(towers).toLocaleString('en-US')}, engine ${Math.round(ui.towers).toLocaleString('en-US')}, tile "${ui.tTowers}"`);
-    check(Math.abs(ui.land - land) / land < 0.01 && Math.abs(Number(ui.tLand.replace(/[^0-9]/g, '').slice(0, -1)) - land) / land < 0.01, `city land: by hand ${Math.round(land).toLocaleString('en-US')} km², engine ${Math.round(ui.land).toLocaleString('en-US')} km², tile "${ui.tLand}"`);
+    check(Math.abs(ui.land - land) / land < 0.01 && Math.abs(Number(ui.tLand.replace(/[^0-9]/g, '')) - land) / land < 0.01, `city land: by hand ${Math.round(land).toLocaleString('en-US')} km², engine ${Math.round(ui.land).toLocaleString('en-US')} km², tile "${ui.tLand}"`);
     check(/1\.08 trillion sq ft/.test(ui.tArea) && /137\.1 million households × 6,500 sq ft; includes 21% for elevators, stairs and structure, est\./.test(ui.tArea), `floor-area tile: "${ui.tArea.trim()}"`);
   }
   check(Math.abs(st.built - st.want) / st.want < 0.006, `households floor area is built (${(st.built / st.want * 100).toFixed(2)}% of ${(st.want / 0.09290304 / 1e9).toFixed(0)} billion sq ft)`);
@@ -615,8 +934,8 @@ async function runPreset() {
     return { head: document.getElementById('statsHeadline').textContent, rows: [...document.querySelectorAll('#statsPins .pin-stat__cmp')].map((e) => e.textContent), tips: [...document.querySelectorAll('.pin-tip')].map((e) => e.textContent),
       want: per.map((p) => m.compareArea(p.landKm2 / 2.589988).text), total: m.compareArea(m.state.lastRun.results.reduce((a, r) => a + r.stats.total.landKm2, 0) / 2.589988).text, patterns: m.state.lastRun.patterns, pins: m.state.pins.map((p) => p.pattern) };
   });
-  check(split.head.toLowerCase() === split.total + '.', `headline compares the total: "${split.head}"`);
-  check(split.rows.length === 3 && split.rows.every((r, i) => r.toLowerCase() === split.want[i]) && new Set(split.rows).size === 3 && split.rows.every((r) => r.toLowerCase() !== split.total), `each pin has its own comparison: ${split.rows.join(' | ')}`);
+  check(split.head.toLowerCase() === split.total.toLowerCase() + '.', `headline compares the total: "${split.head}"`);
+  check(split.rows.length === 3 && split.rows.every((r, i) => r.toLowerCase() === split.want[i].toLowerCase()) && new Set(split.rows).size === 3 && split.rows.every((r) => r.toLowerCase() !== split.total.toLowerCase()), `each pin has its own comparison: ${split.rows.join(' | ')}`);
   check(split.tips.length === 3 && split.want.every((w) => split.tips.some((t) => t.includes(w) && /million people/.test(t))), `pin labels carry people and comparison: "${split.tips[0]}"`);
   check(split.patterns.length === 3 && split.patterns.every((p) => p === 'garden-city') && split.pins.every((p) => p === 'garden-city'), 'every pin and city carries the garden-city pattern through the run');
   // ---- merged pins at full population: the whole catalog is placed (was 120 of 175 on the coarser grid)
@@ -641,6 +960,8 @@ try {
   if (!only || only === 'desktop') await run({ width: 1280, height: 800 }, 'desktop');
   if (!only || only === 'mobile') await run({ width: 390, height: 844 }, 'mobile');
   if (!only || only === 'ski') { await runSki({ width: 1280, height: 800 }, 'ski-desktop'); await runSki({ width: 390, height: 844 }, 'ski-mobile'); await runSki({ width: 360, height: 740 }, 'ski-narrow'); }
+  if (!only || only === 'relief') await runRelief();
+  if (!only || only === 'build') await runBuild();
   if (!process.env.QUICK && (!only || only === 'live')) await runLive();
   if (!process.env.QUICK && (!only || only === 'preset')) await runPreset();
 } finally {

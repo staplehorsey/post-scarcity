@@ -531,12 +531,20 @@ body.modal-open .leaflet-control-container { visibility: hidden; }
   content: ""; position: absolute; inset: 0; pointer-events: none; z-index: 450;
   box-shadow: inset 0 0 0 2px var(--accent-line);
 }
-.map--synthetic, .map--synthetic.leaflet-container { background: var(--map-bg); }
-.map--night .base-satellite { filter: brightness(.5) saturate(.62) contrast(1.12); }
-.map--night .base-topo { filter: brightness(.55) saturate(.5) contrast(1.1); }
-.map--night .base-dark { filter: brightness(.9); }
-.map--day .base-satellite { filter: brightness(1.06) saturate(.86); }
-.map--night .city-overlay { mix-blend-mode: screen; }
+.map--synthetic, .map--synthetic.leaflet-container, .map--relief, .map--relief.leaflet-container { background: var(--map-bg); }
+.detail-hover { pointer-events: none; }
+.map.is-over-building, .map.is-over-building .leaflet-interactive { cursor: pointer; }
+.btn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.cell-pop .pop__eyebrow { margin: 0 24px 2px 0; font-size: 11.5px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--accent-hi); }
+.cell-pop .pop__h { margin: 12px 0 6px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.cell-pop .pop__dl dd small { display: block; font-weight: 400; font-size: 11.5px; color: var(--dim); }
+.cell-pop .pop__block { margin: 12px 0 0; padding: 8px 10px; border-radius: 10px; background: var(--surface-2); font-size: 12px; color: var(--muted); }
+.cell-pop .pop__block b { color: var(--text); }
+.cell-pop .pop__note { margin: 8px 0 0; font-size: 12px; color: var(--dim); }
+.cell-pop--building .leaflet-popup-content { max-height: min(62vh, 520px); overflow-y: auto; }
+.detail-canvas--screen, .map--night .city-backstop { mix-blend-mode: screen; }
+.map--night.map--close .city-backstop { visibility: hidden; } /* by night, close up, the canvas is the whole picture */
+.about__build { font-size: 12px; color: var(--dim); }
 .detail-canvas { pointer-events: none; }
 .map-fail { position: absolute; top: 40%; width: 100%; text-align: center; color: var(--muted); }
 

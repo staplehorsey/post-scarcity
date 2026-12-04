@@ -30,6 +30,7 @@ const gardenCity = {
       avgFloors: scn.avgFloors, platefM2: scn.platefM2, landPerTowerM2: scn.landPerTowerM2,
       parkFraction: scn.parkFraction, linearParkShare: ui.linearParkShare, parkClassShares: ui.parkClassShares,
       attractions: scn.attractionDensity > 0, attractionDensity: scn.attractionDensity,
+      skyline: ui.skyline,
       maxSlope: CONFIG.growth.maxSlope, maxElev: CONFIG.growth.maxElevM, bridgeCells: CONFIG.growth.bridgeCells, seed: ui.seed,
       sqftPerPerson: scn.sqftPerPerson, population: scn.population, floorM2Total: scn.floorM2Total,
       weights: { water: ui.water, view: ui.view, seaView: CONFIG.growth.seaViewPull * Math.min(2, (ui.water + ui.view) / 1.7), flat: CONFIG.growth.flatPull, noise: CONFIG.growth.noise },
