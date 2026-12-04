@@ -21,7 +21,7 @@
     // release. It is appended to the stylesheet and the entry module, and an import map adds
     // it to every module the page imports, so one release is never mixed with another.
     (function () {
-      var BUILD = '2026.12.04-4';
+      var BUILD = '2026.12.04-5';
       window.MEGACITY_BUILD = BUILD;
       var base = document.getElementById('srcBase').href; // absolute URL of src/
       var modules = ['app.js', 'render.js', 'relief.js', 'growth.js', 'config.js', 'compare.js', 'patterns.js', 'version.js', 'geo.js', 'terrain.js', 'synthetic.js', 'presets.js',
@@ -241,6 +241,7 @@
         </details>
 
         <footer class="credits small muted">
+          <p class="credits__more">More: <a href="build.html">The Build: materials and robots</a></p>
           <p>Relief map drawn from AWS Terrain Tiles (Mapzen / Tilezen elevation data). No imagery or place names. Built with Leaflet.</p>
         </footer>
       </div>

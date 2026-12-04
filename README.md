@@ -48,7 +48,7 @@ imagery, place names or existing cities.
   drawn slender, and every block keeps at least one open court, square or pocket park.
 - **One continuous zoom, down to single buildings.** From orbit the city is a warm weave with
   a crisp edge, boulevards and parks graded by size. Buildings appear as tiny massing from
-  about zoom 11, the close-up fades in at 13, and at street level (zoom 17 to 19) there are
+  about zoom 11, the close-up fades in at 13.5, and at street level (zoom 17 to 19) there are
   doorsteps, benches, people, bicycles and delivery robots. Hover outlines a building; a click
   opens that building's own card: form, floors, height, households and people, ground floor,
   and its neighborhood. "Walk around" flies down to street level.
@@ -125,7 +125,7 @@ Everything runs in the browser. There is no server and no build step.
    grid resolution, drawn with smoothing (and from a pre-smoothed copy when a cell is smaller
    than a pixel), the city's edge with a soft shadow, roads with widths in screen pixels,
    district names thinned by zoom, and attraction markers thinned by zoom.
-   From zoom 11.25: tiny massing. From 13, fading in over 0.6 zoom levels: land with a crisp,
+   From zoom 11.25: tiny massing. From 13.5, fading in over half a zoom level: land with a crisp,
    rounded edge; canals; lanes with their street trees (700 per km²); pocket parks, squares
    with market awnings, orchards and allotments; each attraction's landmark; and every tower
    as a 2.5D extrusion with stepped terraces, a roof (planted, solar, white or tile) and a
@@ -225,7 +225,7 @@ canals, squares, street life. Change the seed and all of it changes; the totals 
 | Road widths (boulevard, avenue, street) | 46, 26, 14 m | config |
 | Fabric warp | 1.25 and 0.62 cells | config |
 | Sun direction, shadow length, roof lift | (0.86, 0.5), 0.36, 0.3 | config |
-| Zoom levels (massing, close-up, fade, pick, street, max) | 11.25, 13, 0.6, 14, 17.5, 19 | config |
+| Zoom levels (massing, close-up, fade, pick, street, max) | 11.25, 13.5, 0.5, 14, 17.5, 19 | config |
 | Marker thinning from orbit | grounds of 500 ha or more | config |
 | Relief map: deepest tiles, cache, exaggeration | zoom 11, 72 tiles, 3 | config |
 | Building types (forms, floors range, footprint, site, plans) | 4 procedural forms | config `buildings.types` |
@@ -403,7 +403,8 @@ Cloudflare Pages, S3) works the same way.
   would have touched.
 - **Performance.** The 2.5D view draws tens of thousands of towers on a 2D canvas (a full
   redraw at zoom 14 takes roughly 60 to 90 ms in headless Chromium on two shared cores, more
-  when the machine is busy); inside the 0.6-level fade band at zoom 13 two scenes are drawn.
+  when the machine is busy). The close-up starts at zoom 13.5 so that the heaviest frame holds
+  about 30,000 small buildings, not 57,000.
   On slow phones zooming at 13 to 14 can stutter. Huge grids need a few hundred MB of memory.
 - **Synthetic mode** builds its terrain on the main thread, so the page pauses for a second
   or two before growing.

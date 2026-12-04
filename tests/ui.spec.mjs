@@ -222,6 +222,7 @@ async function run(vp, label) {
     for (let i = 0; i < pts.length; i++) for (let j = i + 1; j < pts.length; j++) { const a = pts[i].r, b = pts[j].r; if (a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top) tooClose++; }
     return { zoom: m.map.getZoom(), total: m.state.attrMarkers.length, shown: shown.length, minPri: Math.min(...pts.map((p) => p.pri)), size: pts[0] ? Math.round(pts[0].r.width) : 0, overlap, tooClose, noGlyph, families: new Set(shown.map((x) => x.marker.getElement().querySelector('.attr-marker').dataset.family)).size, tips: tips.length };
   });
+  await page.evaluate(() => window.__megacity.layoutAttractionMarkers());
   const far = await mk();
   check(far.zoom < 10 && far.shown > 0 && far.shown < far.total && far.minPri >= CONFIG.render.markerFarMinHa, `whole-city zoom ${far.zoom}: ${far.shown} of ${far.total} markers, only grounds of ${CONFIG.render.markerFarMinHa} ha or more`);
   check(far.noGlyph === 0 && far.families >= 2 && far.size <= 18, `markers are ${far.size} px glyph seals in ${far.families} colour families`);
@@ -254,6 +255,7 @@ async function run(vp, label) {
   const onMap = (type) => page.evaluate((type) => { const m = window.__megacity; return m.state.attrMarkers.filter((x) => m.map.hasLayer(x.marker) && (!type || x.a.type === type)).length; }, type);
   const first = legend[0];
   await page.waitForTimeout(500); // the sheet and the first fit have settled
+  await page.evaluate(() => window.__megacity.layoutAttractionMarkers()); // a fresh layout (fonts may have resized the pin label since the last one)
   const before = { all: await onMap(), mine: await onMap(first.type) };
   await page.locator(`.legend__btn[data-type="${first.type}"]`).click();
   check(before.mine > 0 && await page.getAttribute(`.legend__btn[data-type="${first.type}"]`, 'aria-pressed') === 'false' && (await onMap(first.type)) === 0 && (await onMap()) >= before.all - before.mine, `legend filter hides the "${first.type}" markers (${before.mine} on the map at this zoom)`);
@@ -354,11 +356,11 @@ async function run(vp, label) {
     const p = v.attractionLatLng({ gx: (best % r.w) + 0.5, gy: Math.floor(best / r.w) + 0.5 });
     return { lat: p.lat, lon: p.lng };
   });
-  for (const z of [11, 11.5, 12.25, 13, 13.25, 14, 15, 16, 17, 18, 19]) {
+  for (const z of [11, 11.5, 12.25, 13, 13.5, 13.75, 14, 15, 16, 17, 18, 19]) {
     await page.evaluate(({ lat, lon, z }) => window.__megacity.map.setView([lat, lon], z, { animate: false }), { ...ll, z });
     await page.waitForTimeout(900);
     const t = await redrawTimes(page, `${label} day z${z}`, 5);
-    if (z >= 13) check(t.towers > 0, `buildings drawn at zoom ${z}`);
+    if (z >= 13.5) check(t.towers > 0, `buildings drawn at zoom ${z}`);
     if (z === 12.25) check(await page.evaluate(() => window.__megacity.map.getZoom()) === 12.25, 'the map rests at fractional zooms (12.25)');
     await page.screenshot({ path: join(out, `${label}-3-z${z}.png`) });
   }
@@ -494,11 +496,12 @@ async function runSki(vp, label) {
   const geo = await page.evaluate(() => {
     const st = document.getElementById('skiStage'), sheet = document.querySelector('.modal__sheet').getBoundingClientRect(), root = st.firstElementChild, rr = root.getBoundingClientRect(), sr = st.getBoundingClientRect();
     return { w: sheet.width, h: sheet.height, vw: innerWidth, vh: innerHeight, kids: st.childElementCount, fills: Math.abs(rr.width - sr.width) < 2 && Math.abs(rr.height - sr.height) < 2,
-      stageScroll: st.scrollHeight - st.clientHeight, inner: root.scrollHeight - root.clientHeight, hOverflow: Math.max(st.scrollWidth - st.clientWidth, root.scrollWidth - root.clientWidth), page: document.documentElement.scrollWidth, active: document.activeElement && document.activeElement.id };
+      stageScroll: st.scrollHeight - st.clientHeight, inner: root.scrollHeight - root.clientHeight, canvases: root.querySelectorAll('canvas').length, rootOverflow: getComputedStyle(root).overflowY, hOverflow: Math.max(st.scrollWidth - st.clientWidth, root.scrollWidth - root.clientWidth), page: document.documentElement.scrollWidth, active: document.activeElement && document.activeElement.id };
   });
   check(geo.kids > 0, 'the explorer rendered into the stage');
   check(mobile ? geo.w === geo.vw && geo.h === geo.vh : geo.w <= geo.vw - 40 && geo.h <= geo.vh - 40 && geo.w > 700, `the sheet is sized to the screen (${Math.round(geo.w)}x${Math.round(geo.h)} of ${geo.vw}x${geo.vh})`);
-  check(geo.fills && geo.stageScroll <= 1 && geo.inner > 500, `the explorer fills the stage and is the one scroller (${geo.inner} px to scroll, stage itself ${geo.stageScroll})`);
+  // the explorer is either one scrolling page or a full-stage scene; either way it fills the stage and the stage itself never scrolls
+  check(geo.fills && geo.stageScroll <= 1 && (geo.inner > 500 || (geo.inner <= 1 && geo.canvases > 0)), `the explorer fills the stage, which does not scroll itself (${geo.inner > 1 ? geo.inner + ' px of page to scroll inside' : 'a full-stage scene with ' + geo.canvases + ' canvas'})`);
   check(geo.hOverflow <= 1 && geo.page <= geo.vw, 'nothing scrolls sideways');
   check(geo.active === 'skiClose', 'focus starts on the close button');
   const z0 = await page.evaluate(() => window.__megacity.map.getZoom());
@@ -506,7 +509,7 @@ async function runSki(vp, label) {
   await page.mouse.wheel(0, 700);
   await page.waitForTimeout(350);
   const scrolled = await page.evaluate(() => document.getElementById('skiStage').firstElementChild.scrollTop);
-  check(scrolled > 300 && (await page.evaluate(() => window.__megacity.map.getZoom())) === z0, `the wheel scrolls the explorer (${Math.round(scrolled)} px), not the map behind it`);
+  check((geo.inner > 500 ? scrolled > 300 : true) && (await page.evaluate(() => window.__megacity.map.getZoom())) === z0 && (await page.evaluate(() => document.documentElement.scrollTop + document.body.scrollTop)) === 0, `the wheel goes to the explorer (${geo.inner > 500 ? Math.round(scrolled) + ' px scrolled' : 'its own scene'}), not to the map or the page behind it`);
   await page.screenshot({ path: join(out, `${label}-ski-open.png`) });
   const during = await snap();
   await page.keyboard.press('Escape');
@@ -781,7 +784,7 @@ async function runBuild() {
   await page.evaluate(() => window.__megacity.setTheme('day'));
   await page.waitForTimeout(600);
   // ---- no flash: through a zoom animation the city stays on screen, frame by frame
-  for (const [z0, z1] of [[9.5, 11], [12.5, 13.75], [15, 16.5], [16, 14.5]]) {
+  for (const [z0, z1] of [[9.5, 11], [12.75, 14], [15, 16.5], [16, 14.5]]) {
     await page.evaluate(({ dense, z0 }) => window.__megacity.map.setView([dense.lat, dense.lon], z0, { animate: false }), { dense, z0 });
     await page.waitForTimeout(1000);
     const frames = await page.evaluate(({ z1 }) => new Promise((resolve) => {

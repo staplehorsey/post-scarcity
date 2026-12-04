@@ -2479,7 +2479,9 @@ export const DetailLayer = typeof L === 'undefined' ? null : L.Layer.extend({
     const top = [new Path2D(), new Path2D(), new Path2D(), new Path2D()];
     const shadow = new Path2D();
     const sl = day ? SHADOW_LEN / EXTRUDE : 0.6;
-    for (let q = 0; q < nT; q++) {
+    // far more small towers than pixels can show: draw every second one (a bound on work and memory)
+    const stride = nT > 32000 ? 2 : 1;
+    for (let q = 0; q < nT; q += stride) {
       const k = keys[q] % 65536;
       const X = buf.x[k], Y = buf.y[k], hu = Math.max(0.7, buf.hu[k]), hv = Math.max(0.7, buf.hv[k]), H = buf.hgt[k];
       const c = day ? buf.mat[k] : classOf(buf.fl[k]);

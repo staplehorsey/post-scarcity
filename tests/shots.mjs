@@ -82,11 +82,11 @@ const page = await open({ width: 1280, height: 800 }, HASH);
 const P = await places(page);
 await page.evaluate(() => { document.getElementById('zoomHint').hidden = true; });
 await shot(page, 'overview');
-for (const z of [11.5, 12.25, 13, 13.25, 14, 15, 16, 17, 18, 19]) {
+for (const z of [11.5, 12.25, 13, 13.5, 13.75, 14, 15, 16, 17, 18, 19]) {
   const fm = await go(page, P.downtown, z);
   const t = await timeRedraw(page);
   if (!process.env.NOTIME) console.log(`downtown z${z}: redraw median ${t.median.toFixed(1)} ms (max ${t.max.toFixed(1)}), ${t.towers} towers`);
-  if (Number.isInteger(z) && z >= 13 && z <= 16) await shot(page, `downtown-z${z}`);
+  if (Number.isInteger(z) && z >= 14 && z <= 16) await shot(page, `downtown-z${z}`);
 }
 for (const [name, z] of [['waterfront', 14], ['waterfront', 15], ['village', 15], ['village', 16], ['parkedge', 15], ['parkedge', 14]]) {
   await go(page, P[name], z);

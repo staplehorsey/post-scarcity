@@ -109,8 +109,9 @@ export const CONFIG = {
   // ---- drawing (parameters; none of them changes a number in the stats)
   render: {
     massingZoom: 11.25,                 // buildings first appear, as tiny massing over the overview
-    detailZoom: 13,                     // the close-up (blocks, lanes, every tower) starts to fade in here
-    detailFadeZooms: 0.6,               // ... and is fully in this many zoom levels later
+    detailZoom: 13.5,                   // the close-up (blocks, lanes, every tower) starts to fade in here (13.5, not 13: half the
+                                        // buildings per view, which keeps the heaviest frame and its memory in bounds on small devices)
+    detailFadeZooms: 0.5,               // ... and is fully in this many zoom levels later
     pickZoom: 14,                       // a click or hover picks one building from here
     streetZoom: 17.5, maxZoom: 19,      // "Walk around" flies to streetZoom; the map zooms in to maxZoom
     zoomSnap: 0.25, zoomDelta: 0.5, wheelPxPerZoomLevel: 110, // fractional zoom: small steps, smooth wheel

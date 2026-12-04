@@ -700,3 +700,6 @@ body.modal-open .leaflet-control-container { visibility: hidden; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
+
+.acard__link { font-size: 13px; text-align: center; }
+.credits__more a { font-weight: 600; }

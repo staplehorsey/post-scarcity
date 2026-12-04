@@ -195,6 +195,8 @@ function initMap() {
   map.on('zoomend', updateZoomClass);
   map.on('zoomend', layoutAttractionMarkers);
   updateZoomClass();
+  // web fonts can resize the pin labels after the first layout: lay the markers out again
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => layoutAttractionMarkers()).catch(() => {});
 }
 
 function updateZoomClass() {
@@ -1334,6 +1336,7 @@ function openAttraction(view, a, { focus = true } = {}) {
     <div class="acard__actions">
       ${underground ? '<button id="attrSki" class="btn btn--primary btn--block" type="button">Open the mountain</button><p id="attrSkiStatus" class="acard__status" role="status" hidden></p>' : ''}
       <button id="attrFly" class="btn btn--ghost btn--block" type="button">Fly here</button>
+      ${underground ? '<a class="acard__link" href="ski.html">Open the mountain as its own page</a>' : ''}
     </div>`;
   els.attrCard.hidden = false;
   els.attrBody.scrollTop = 0;
