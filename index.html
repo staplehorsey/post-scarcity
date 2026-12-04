@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Megacity: the whole country in one city</title>
+  <meta name="description" content="Drop a pin anywhere on Earth and grow one organic megacity big enough for all 341.8 million Americans. It reaches for the water and the views.">
+  <meta name="theme-color" content="#06080d">
+  <meta property="og:title" content="Megacity: the whole country in one city">
+  <meta property="og:description" content="Drop a pin anywhere on Earth and grow a city for 341.8 million people.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2306080d'/%3E%3Cpath d='M7 25V15h4v10M13 25V8h5v17M20 25V12h5v13' fill='%23ffb547'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Inter+Tight:wght@400;500;600;700&display=swap">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" crossorigin="anonymous" referrerpolicy="no-referrer">
+  <link rel="stylesheet" href="src/style.css">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js" crossorigin="anonymous" referrerpolicy="no-referrer" defer></script>
+  <script type="module" src="src/app.js"></script>
+</head>
+<body data-status="loading">
+<!--APP-->
+  <a class="skip-link" href="#panelBody">Skip to controls</a>
+  <div class="app">
+    <aside id="panel" class="panel" data-open="true" aria-label="City controls">
+      <header class="panel__head">
+        <button id="sheetToggle" class="sheet-toggle" type="button" aria-expanded="true" aria-controls="panelBody">
+          <span class="sheet-toggle__grip" aria-hidden="true"></span>
+          <span id="sheetToggleLabel" class="sr-only">Hide controls</span>
+        </button>
+        <h1 class="brand">Megacity</h1>
+        <p id="sheetSummary" class="sheet-summary" hidden></p>
+        <p class="lede">Put every American in one city, anywhere on Earth. Drop a pin and it grows toward the water and the views.</p>
+      </header>
+
+      <div id="panelBody" class="panel__body" tabindex="-1">
+        <section id="progress" class="sec card progress" hidden aria-labelledby="progressTitle">
+          <p id="progressTitle" class="progress__title" aria-live="polite">Growing</p>
+          <p id="progressNote" class="progress__note" hidden></p>
+          <div id="progressBarWrap" class="bar" role="progressbar" aria-label="Overall progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="progressBar"></span></div>
+          <ol id="phaseList" class="phases"></ol>
+          <button id="cancelBtn" class="btn btn--ghost btn--small" type="button">Cancel</button>
+        </section>
+
+        <div id="errorBox" class="sec card error" role="alert" hidden></div>
+
+        <section id="stats" class="sec card stats" hidden aria-labelledby="statsHeadline">
+          <h2 id="statsHeadline" class="stats__headline"></h2>
+          <p id="statsSub" class="stats__sub"></p>
+          <dl id="statsGrid" class="stats__grid"></dl>
+          <h3 class="stats__label">By pin</h3>
+          <ul id="statsPins" class="pin-stats"></ul>
+          <p id="statsWarn" class="warn" hidden></p>
+          <button id="downtownBtn" class="btn btn--ghost btn--block" type="button">Fly to downtown</button>
+          <p id="statsMeta" class="muted small"></p>
+        </section>
+
+        <section class="sec" aria-labelledby="pinsH">
+          <div class="sec__head">
+            <h2 id="pinsH" class="sec__title">Where it grows</h2>
+            <span id="pinCount" class="sec__aside"></span>
+          </div>
+          <p id="pinsEmpty" class="muted">No pins yet. Click the map to drop one, or start from a place below.</p>
+          <ol id="pinList" class="pin-list"></ol>
+          <button id="dropBtn" class="btn btn--ghost btn--block" type="button" aria-pressed="false">
+            <svg viewBox="0 0 24 24" class="btn__icon" aria-hidden="true"><path d="M12 21s-6.5-6.2-6.5-11.3A6.5 6.5 0 0 1 18.5 9.7C18.5 14.8 12 21 12 21z"/><circle cx="12" cy="9.6" r="2.3"/></svg>
+            <span id="dropBtnLabel">Drop a pin</span>
+          </button>
+          <p id="dropHint" class="hint" hidden>Click anywhere on the map to place the pin, or focus the map and press Enter to drop it at the center. Press Escape to cancel.</p>
+          <p class="muted small">Add up to six pins to split the population. Pins close together grow into one city.</p>
+        </section>
+
+        <section class="sec" aria-labelledby="presetsH">
+          <h2 id="presetsH" class="sec__title">Start from a place</h2>
+          <div id="presetList" class="presets"></div>
+        </section>
+
+        <section class="sec" aria-labelledby="scenarioH">
+          <h2 id="scenarioH" class="sec__title">The scenario</h2>
+          <fieldset class="field">
+            <legend class="field__label">Floor area per person</legend>
+            <div class="chips">
+              <label class="chip"><input type="radio" name="sqft" value="4500" checked><span>4,500 sq ft</span></label>
+              <label class="chip"><input type="radio" name="sqft" value="1500"><span>1,500 sq ft</span></label>
+              <label class="chip"><input type="radio" name="sqft" value="custom"><span>Custom</span></label>
+            </div>
+            <div id="sqftCustomWrap" class="inline-field" hidden>
+              <label for="sqftCustom">Square feet per person</label>
+              <input id="sqftCustom" type="number" inputmode="numeric" min="100" max="20000" step="50" value="2500">
+            </div>
+          </fieldset>
+
+          <div class="field">
+            <div class="field__row">
+              <label class="field__label" for="population">Population</label>
+              <button id="resetPop" class="link-btn" type="button">Reset to US</button>
+            </div>
+            <input id="population" class="text-input" type="text" inputmode="numeric" autocomplete="off" value="341,800,000">
+          </div>
+
+          <div class="field">
+            <div class="field__row"><label class="field__label" for="floors">Average tower height</label><output id="floorsOut" for="floors">60 floors</output></div>
+            <input id="floors" type="range" min="15" max="150" step="1" value="60">
+          </div>
+
+          <div class="field">
+            <div class="field__row"><label class="field__label" for="park">Share of land for parks</label><output id="parkOut" for="park">18%</output></div>
+            <input id="park" type="range" min="5" max="40" step="1" value="18">
+          </div>
+
+          <details class="subtle">
+            <summary>Growth personality</summary>
+            <div class="field">
+              <div class="field__row"><label class="field__label" for="water">Pull toward water</label><output id="waterOut" for="water">Strong</output></div>
+              <input id="water" type="range" min="0" max="2" step="0.05" value="1">
+            </div>
+            <div class="field">
+              <div class="field__row"><label class="field__label" for="view">Pull toward mountain views</label><output id="viewOut" for="view">Gentle</output></div>
+              <input id="view" type="range" min="0" max="2" step="0.05" value="0.7">
+            </div>
+          </details>
+          <p id="estimate" class="estimate"></p>
+        </section>
+
+        <section id="displaySec" class="sec" aria-labelledby="displayH" hidden>
+          <h2 id="displayH" class="sec__title">Display</h2>
+          <div class="field">
+            <div class="field__row"><label class="field__label" for="opacity">City layer</label><output id="opacityOut" for="opacity">100%</output></div>
+            <input id="opacity" type="range" min="10" max="100" step="5" value="100">
+          </div>
+          <label class="check"><input id="nightMap" type="checkbox" checked><span>Dim the base map for a night view</span></label>
+        </section>
+
+        <details class="sec about">
+          <summary>About the numbers</summary>
+          <div class="about__body">
+            <p><strong>People.</strong> 341.8 million, the US Census Bureau's population estimate for July 2025.</p>
+            <p><strong>Floor area.</strong> Two scenarios. At 4,500 sq ft per person the country needs about 1.54 trillion sq ft of floor space. At 1,500 sq ft per person, a generous house share, it needs about 513 billion. You can also set your own figure.</p>
+            <p><strong>Towers.</strong> Every building is a tower with a 25,000 sq ft floor plate (about 2,320 m²). Each one sits on 100,000 sq ft of land including the space around it, about 2.3 acres. At 4,500 sq ft and 60 floors that works out to roughly 1.03 million towers on about 9,500 km² of land, before parks.</p>
+            <p id="aboutLive" class="about__live"></p>
+            <p><strong>How it grows.</strong> Every patch of land gets a score: close to water, a view of nearby peaks or the sea, and flat enough to build on. The city spreads out from each pin along the cheapest paths through that score, so it hugs coastlines and valleys and stops at cliffs, high ground and open water. It can bridge short stretches of water. Towers are tallest near each pin and in a few village centers. Streets follow the routes the city took as it grew, which is why they wind instead of forming a grid.</p>
+            <p><strong>Terrain.</strong> Elevation and sea depth come from <a href="https://registry.opendata.aws/terrain-tiles/">AWS Terrain Tiles</a> in the Mapzen Terrarium format, sampled at roughly 75 to 300 m per cell depending on the city's size.</p>
+            <p><strong>What it leaves out.</strong> Farms, water supply, ports, airports, power and most of what a real city needs. It is a picture of scale, not a plan.</p>
+          </div>
+        </details>
+
+        <footer class="credits small muted">
+          <p>Imagery by Esri, Maxar and Earthstar Geographics. Maps by CARTO, OpenTopoMap and OpenStreetMap contributors. Built with Leaflet.</p>
+        </footer>
+      </div>
+
+      <div class="panel__actions">
+        <p id="staleNote" class="stale" hidden>Settings changed. Grow it again to update the city.</p>
+        <button id="genBtn" class="btn btn--primary btn--block" type="button" disabled>
+          <span id="genBtnLabel">Grow the city</span>
+        </button>
+      </div>
+    </aside>
+
+    <main id="map" class="map" aria-label="Map. Click to drop a pin or inspect the city."></main>
+
+    <div id="emptyState" class="empty" role="region" aria-labelledby="emptyH">
+      <h2 id="emptyH" class="empty__title">Drop a pin anywhere on Earth</h2>
+      <p class="empty__text">Pick the place you think is the best on the planet. We will fit 341.8 million people there and show you the city they would make.</p>
+      <div class="empty__actions">
+        <button id="emptyDrop" class="btn btn--primary" type="button">Drop a pin</button>
+        <button id="emptyPreset" class="btn btn--ghost" type="button">Try Big Sur</button>
+      </div>
+    </div>
+
+    <div id="zoomHint" class="toast" hidden>
+      <span>Zoom in to walk among the towers.</span>
+      <button id="zoomHintBtn" class="link-btn" type="button">Take me downtown</button>
+    </div>
+    <div id="live" class="sr-only" aria-live="polite"></div>
+  </div>
+<!--/APP-->
+</body>
+</html>
