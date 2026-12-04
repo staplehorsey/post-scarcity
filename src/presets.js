@@ -107,3 +107,48 @@ export const PRESET_GROUPS = [
   { id: 'split', label: 'Split the country' },
   { id: 'world', label: 'Anywhere on Earth' },
 ];
+
+// ---------------------------------------------------------------- scenario data
+// Every figure the UI shows about the scenario comes from here (or from the engine's stats),
+// so the markup carries no typed-in numbers.
+
+export const SQFT_PER_ACRE = 43560;
+
+export const US = {
+  population: 341.8e6,
+  populationSource: {
+    label: 'US Census Bureau, national population estimate for July 1, 2025',
+    url: 'https://www.census.gov/programs-surveys/popest.html',
+  },
+  // Total households, 2026 Current Population Survey Annual Social and Economic Supplement
+  // (Census Bureau, Historical Households Tables, Table HH-1: 137,100 thousand).
+  // Read on 2026-12-04 from the FRED series TTLHH, which republishes HH-1; the Census
+  // spreadsheet itself could not be opened from the build environment. Cross-check: the
+  // Census release of 2026-11-17 gives 40.5 million one-person households, "30% of all households".
+  households: 137.1e6,
+  householdsYear: 2026,
+  householdsSource: {
+    label: 'US Census Bureau, Historical Households Tables, Table HH-1 (Current Population Survey, 2026 Annual Social and Economic Supplement)',
+    url: 'https://www.census.gov/data/tables/time-series/demo/families/households.html',
+    mirrorLabel: 'FRED series TTLHH',
+    mirrorUrl: 'https://fred.stlouisfed.org/series/TTLHH',
+    releaseLabel: 'Census Bureau release, November 17, 2026',
+    releaseUrl: 'https://www.census.gov/newsroom/press-releases/2026/new-estimates-on-families-and-living-arrangements.html',
+  },
+};
+
+// The reference tower.
+export const TOWER = {
+  plateSqft: 25000, plateM2: 2322.6,
+  landSqft: 100000, landM2: 9290.3,
+};
+
+// Floor-area scenarios. `per` says what the area is counted per.
+export const SCENARIOS = [
+  { id: '4500', per: 'person', sqft: 4500, label: 'per person', note: 'The full budget from the brief, for every person.' },
+  { id: '1500', per: 'person', sqft: 1500, label: 'per person', note: 'A generous share of a house.' },
+  { id: 'hh', per: 'household', sqft: 6500, privateSqft: 4500, sharedSqft: 2000, label: 'per household',
+    note: 'The Reference Homes budget: a private home plus a share of the building\'s commons.', link: 'homes.html' },
+];
+
+export const DEFAULTS = { scenario: '4500', sqft: 4500, floors: 30, floorsMin: 15, floorsMax: 150, theme: 'day' };

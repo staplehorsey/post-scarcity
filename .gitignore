@@ -14,3 +14,7 @@ Thumbs.db
 *.swp
 .vscode/
 .idea/
+
+# generated drawings and audit dumps
+tests/out/*.svg
+tests/audit/*.json

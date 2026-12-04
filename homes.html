@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Reference homes: being rebuilt</title>
+  <meta name="description" content="The reference homes for the megacity are being redrawn after an independent review. Back shortly.">
+  <meta name="theme-color" content="#f6f1e7" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#1b1a18" media="(prefers-color-scheme: dark)">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23f6f1e7'/%3E%3Cpath d='M6 26V12l10-6 10 6v14h-7v-8h-6v8z' fill='none' stroke='%232b2a28' stroke-width='2.4' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=Inter+Tight:wght@400;500;600&display=swap">
+  <style>
+    /* Temporary page while the reference homes are redrawn. The full page lives in src/homes/. */
+    :root { --paper: #f6f1e7; --ink: #2b2a28; --ink-2: #6a665f; --accent: #bf5b3a; --rule: rgba(43, 42, 40, .16); color-scheme: light dark; }
+    @media (prefers-color-scheme: dark) { :root { --paper: #1b1a18; --ink: #ebe5d8; --ink-2: #aaa397; --accent: #e08a66; --rule: rgba(235, 229, 216, .18); } }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; min-height: 100%; }
+    body { display: grid; place-items: center; min-height: 100vh; min-height: 100dvh; padding: clamp(24px, 6vw, 72px); background: var(--paper); color: var(--ink); font: 400 17px/1.55 "Inter Tight", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+    main { max-width: 36rem; }
+    .eyebrow { margin: 0 0 12px; font-size: 13px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
+    h1 { margin: 0 0 16px; font: 500 clamp(32px, 6vw, 46px)/1.08 "Fraunces", "Iowan Old Style", Georgia, serif; letter-spacing: -.01em; text-wrap: balance; }
+    p { margin: 0 0 14px; text-wrap: pretty; }
+    .note { color: var(--ink-2); font-size: 15px; border-top: 1px solid var(--rule); margin-top: 22px; padding-top: 16px; }
+    a { color: inherit; text-underline-offset: 3px; }
+    a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 2px; }
+    .back { display: inline-block; margin-top: 10px; padding: 10px 16px; border: 1px solid var(--ink); border-radius: 999px; font-weight: 600; text-decoration: none; }
+    .back:hover { background: var(--ink); color: var(--paper); }
+  </style>
+</head>
+<body>
+  <main>
+    <p class="eyebrow">Reference homes</p>
+    <h1>Being rebuilt, back shortly</h1>
+    <p>These pages will show what 4,500 square feet per household is like to live in: three reference buildings, one for each phase of a life, drawn as floor plans.</p>
+    <p>The first drafts are under review. The plans are being revised after an independent critique, and the drawings are offline while that work is done; details will change.</p>
+    <p><a class="back" href="index.html"><span aria-hidden="true">&larr;</span> Back to the megacity sim</a></p>
+    <p class="note">The critique is public. Read the reviews of the
+      <a href="https://github.com/staplehorsey/post-scarcity/blob/main/docs/homes/review-single.md">single</a>,
+      <a href="https://github.com/staplehorsey/post-scarcity/blob/main/docs/homes/review-family.md">family</a> and
+      <a href="https://github.com/staplehorsey/post-scarcity/blob/main/docs/homes/review-elder.md">elder</a> buildings, and the
+      <a href="https://github.com/staplehorsey/post-scarcity/blob/main/docs/homes/audit-numbers.md">audit of the numbers</a>.</p>
+  </main>
+</body>
+</html>

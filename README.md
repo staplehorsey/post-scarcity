@@ -1,25 +1,53 @@
 # Megacity
 
-Drop a pin anywhere on Earth and grow one city big enough for everyone in the United States.
-The city is procedural and organic, not a grid. It reaches for the coast, the lakes and the
-views of nearby mountains, steps around cliffs and high ground, and grows streets the way old
-cities did: along the paths people actually took. Drop several pins and watch the population
-split between them, or spill into one another and merge.
+Drop a pin anywhere on Earth and grow one garden city big enough for everyone in the United
+States. The city is procedural and organic, not a grid. It reaches for the coast, the lakes
+and the views of nearby mountains, steps around cliffs and high ground, and grows streets the
+way old cities did: along the paths people actually took. Drop several pins and watch the
+population split between them, or spill into one another and merge.
 
-It is a picture of scale, not a plan: what 341.8 million people look like in towers, on real
-terrain, at a density people might actually want.
+It is a picture of scale, not a plan: what 341.8 million people look like in terraced towers
+among parks, on real terrain, at a density people might actually want to live in.
 
-![Overview of a single-pin city on the coast at night](docs/overview.jpg)
+![A single-pin city on the coast, by day](docs/overview.jpg)
 
-| Downtown, zoom 15 | Waterfront, zoom 14 |
+| Downtown, zoom 16 | Waterfront, zoom 15 |
 |---|---|
-| ![Glass supertalls downtown](docs/downtown-z15.jpg) | ![Towers, promenade and park on the shore](docs/waterfront-z14.jpg) |
-| **Two pins that merge** | **Three pins, three cities** |
-| ![Two cities grown together into one](docs/merge-two-pins.jpg) | ![Population split across three separate cities](docs/split-three-pins.jpg) |
+| ![Terraced towers, planted roofs and tree-lined boulevards](docs/downtown-z16.jpg) | ![Promenade, canals and mid-rise blocks on the shore](docs/waterfront-z15.jpg) |
+| **A low-rise village, zoom 16** | **The edge of a forest park, zoom 15** |
+| ![Courtyard blocks, tile and solar roofs, garden walks](docs/village-z16.jpg) | ![Homes beside a metropolitan park](docs/park-edge-z15.jpg) |
+| **A botanical garden under glass** | **Its card** |
+| ![Glass domes in a formal garden](docs/attraction-glasshouse.jpg) | ![Attraction card with references and footprint](docs/attraction-card.jpg) |
+| **The same downtown at night** | **Two pins that merge** |
+| ![Night look, zoom 15](docs/night-downtown-z15.jpg) | ![Two cities grown together into one](docs/merge-two-pins.jpg) |
 
-More: [downtown at zoom 16](docs/downtown-z16.jpg), [a low-rise village at zoom 16](docs/village-z16.jpg).
+More: [downtown at zoom 15](docs/downtown-z15.jpg), [waterfront at zoom 14](docs/waterfront-z14.jpg),
+[hot-spring baths](docs/attraction-hot-springs.jpg), [the night overview](docs/night-overview.jpg),
+[a phone](docs/mobile-waterfront.jpg), [three pins, three cities](docs/split-three-pins.jpg).
 The screenshots use the offline synthetic terrain (see below). On the live site the city sits
 on real elevation data over satellite imagery.
+
+## What is in it
+
+- **Two looks.** A daylight view (the default): limestone, timber and white towers that step
+  back into planted terraces, green and solar roofs, sky bridges, tree-lined lanes, pocket
+  parks, orchards and allotments at the edges, canals near the shore, soft shadows from one
+  low sun. And a night view: the city as lights from orbit. The switch is in the panel header
+  and in the link (`t=night`).
+- **Parks at Madrid's density.** No central park. About 14% of city land is green, split
+  into pocket gardens, neighborhood, district, urban and metropolitan parks in the proportions
+  and spacings measured in Madrid, plus stream greenways and waterfront promenades. The stats
+  card lists parks by size and estimates how many homes are within a 200 m walk of one.
+- **Grand recreation.** Fourteen kinds of large public recreation that hardly any city can
+  afford today (open-range safari parks, botanical gardens under glass, surf lagoons, hot-spring
+  baths, an underground ski resort and more), each sized from real places. Markers open a
+  card with the footprint, the real references and why it does not exist now; a legend filters
+  them by kind. The underground ski resort opens a full-screen explorer.
+- **Three scenarios.** 4,500 or 1,500 sq ft per person, or 6,500 sq ft per household (4,500
+  private + 2,000 shared, the budget of the [reference homes](homes.html)), or your own figure.
+- **Land against height.** Towers average 30 floors by default; the stats card shows how much
+  land the same floor area needs at 15, 30, 60 and 120 floors.
+- Pins, presets, merging cities, shareable links, a phone layout, and an offline mode.
 
 ## How it works
 
@@ -41,48 +69,62 @@ Everything runs in the browser. There is no server and no build step.
    up to three cells of water, never builds on water, slopes steeper than 35% or land above
    3,200 m. Pins close together grow into each other and merge; pins far apart get their own
    terrain and become separate cities.
-4. **Parks.** About 18% of the land (adjustable): a central park near each downtown, a
-   waterfront promenade, green fingers along stream valleys and steep hillsides, and organic
-   blobs of parkland.
-5. **Heights.** A skyline, not a dome: one or two narrow supertall peaks per downtown (think
-   Midtown and Lower Manhattan), more supertall nodes in big cities, mid-rise shoulders around
-   them, secondary high-rise town centers, and low-rise village pockets. The heights are then
+4. **Parks.** A share of the land (14% by default, Madrid's figure with one forest park of
+   Casa de Campo's scale) goes to parks of five sizes placed on valleys, hilltops and
+   waterfronts and spaced so every home is near green, plus greenways along streams and a
+   waterfront promenade. Parks smaller than a map cell are carried as a green share of each
+   block. See `src/data/madrid.js` and `docs/research/madrid-parks.md`.
+5. **Recreation.** Each kind of attraction in `src/data/attractions.js` gets its count, its
+   land (on top of the parks) and a place that suits it: lagoons on the shore, observatories on
+   hills at the edge. Notes in `docs/research/attractions.md`.
+6. **Heights.** A skyline, not a dome: one or two narrow tall peaks per downtown, mid-rise
+   shoulders, secondary town centers, and low-rise village pockets. The heights are then
    scaled so the total floor area matches the demand exactly, with towers between 4 and 220
-   floors. Each cell also carries a height spread, so towers inside it vary around the cell's
-   mean, with the mean preserved.
-6. **Roads.** The growth tree is the street network. Links that carry the most growth become
-   boulevards, then avenues, then streets, smoothed into curves. That is why they follow
-   valleys and coastlines and fan out from old centers like a river delta. Districts get
+   floors.
+7. **Roads.** The growth tree is the street network. Links that carry the most growth become
+   boulevards, then avenues, then streets, smoothed into curves. Districts and parks get
    generated names.
-7. **Rendering.** Zoomed out, the city is a glowing night-lights raster with the road network
-   on top. From zoom 13 a canvas layer draws every tower in view as a 2.5D extrusion: slender
-   towers on podiums, square towers and mid-rise slabs, lit windows, shadows, plazas and
-   pocket greens, the lanes between blocks, trees in parks and city light on the water.
-   Colors are graded by height so tall clusters stand out. Tower layouts are cached per
-   16 × 16-cell chunk and fills are batched per style.
+8. **Rendering.** Zoomed out, the city is a raster at grid resolution: a weave of roof and
+   garden with parks graded by size, the road network on top, and a small marker for each
+   attraction. From zoom 13 a canvas layer draws what is in view: land with a crisp, rounded
+   edge; canals; lanes with their street trees (700 per km², as in Madrid); pocket parks,
+   squares with market awnings, orchards and allotments; each attraction's landmark; and every
+   tower as a 2.5D extrusion with stepped terraces, a roof (planted, solar, white or tile) and
+   a shadow. Tower layouts are cached per 16 x 16-cell chunk and fills are batched per style.
+   The land, floor area and counts are the engine's; the terraces, trees and awnings are an
+   illustration of that land use, placed by rule.
 
 The growth engine (`src/growth.js`) runs in a Web Worker and handles grids up to about
-2,000 × 2,000 cells (4 million) in one to two seconds on a laptop.
+2,000 x 2,000 cells (4 million).
 
 ## The numbers
 
-| | 4,500 sq ft per person | 1,500 sq ft per person |
-|---|---|---|
-| People | 341.8 million | 341.8 million |
-| Floor area | 1.54 trillion sq ft | 513 billion sq ft |
-| Towers at 60 floors avg. | about 1.03 million | about 342,000 |
-| Tower land | about 9,500 km² | about 3,200 km² |
-| City land incl. 18% parks | about 11,600 km² (4,485 sq mi) | about 3,900 km² (1,495 sq mi) |
-| About the size of | a little smaller than Connecticut | about Rhode Island |
+Every number the page shows comes from the engine's statistics or from the data modules
+(`src/presets.js`, `src/data/*.js`); none is typed into the markup.
+
+| | 4,500 sq ft per person | 1,500 sq ft per person | 6,500 sq ft per household |
+|---|---|---|---|
+| People | 341.8 million | 341.8 million | 341.8 million (137.1 million households) |
+| Floor area | 1.54 trillion sq ft | 513 billion sq ft | 891 billion sq ft |
+| Towers at 30 floors avg. | about 2.1 million | about 680,000 | about 1.2 million |
 
 - **Population:** 341.8 million, the US Census Bureau's estimate for July 1, 2025.
-- **Floor area per person:** 4,500 sq ft (scenario A) or 1,500 sq ft (scenario B, a generous
-  house share), or your own figure.
+- **Households:** 137.1 million in 2026 (2.49 people each), from the Census Bureau's
+  [Historical Households Tables](https://www.census.gov/data/tables/time-series/demo/families/households.html),
+  Table HH-1 (Current Population Survey, 2026 Annual Social and Economic Supplement). The
+  figure was read from the [FRED series TTLHH](https://fred.stlouisfed.org/series/TTLHH), which
+  republishes that table, and is consistent with the Bureau's
+  [release of November 17, 2026](https://www.census.gov/newsroom/press-releases/2026/new-estimates-on-families-and-living-arrangements.html)
+  (40.5 million one-person households, 30% of all households).
 - **Towers:** every building has a 25,000 sq ft floor plate (2,322.6 m²) and sits on
   100,000 sq ft of land including the space around it (9,290 m², about 2.3 acres).
-- **Average height:** 60 floors by default, adjustable from 15 to 150.
+- **Average height:** 30 floors by default, adjustable from 15 to 150.
+- **Parks, street trees, access to green:** Madrid's municipal figures, with sources and
+  caveats in `src/data/madrid.js`. The "homes within a 200 m walk of a park" figure is an
+  estimate by the engine and is labelled as one.
 
-Towers = floor area / (average floors × 25,000 sq ft); land = towers × 2.3 acres, plus parks.
+Towers = floor area / (average floors x 25,000 sq ft); city land = (tower land + recreation
+land) / (1 - park share).
 
 ## Data sources and attribution
 
@@ -118,16 +160,18 @@ same. Leaflet and the fonts still come from their CDNs; for a fully offline page
 `tests/local.html` below.
 
 **Shareable links:** the URL hash holds the pins and scenario, e.g.
-`#p=37.77,-122.43,55,San+Francisco;37.34,-121.89,45,San+Jose&s=4500&f=60`
-(`p` = `lat,lon,share,name` per pin; `s` sq ft per person; `f` average floors; optional
-`pop`, `k` park %, `wp` water pull, `vp` view pull). Opening such a link grows the city.
+`#p=37.77,-122.43,55,San+Francisco;37.34,-121.89,45,San+Jose&s=4500&f=30`
+(`p` = `lat,lon,share,name` per pin; `s` sq ft per person, or `hh` for the per-household
+scenario; `f` average floors; optional `pop`, `k` park %, `wp` water pull, `vp` view pull,
+`t=night` for the night look). Opening such a link grows the city.
 
 ## Tests
 
 ```sh
 node tests/terrain.test.mjs   # terrain decoding, georeferencing, derived fields, sea vs basins, mocked tile loader
 node tests/growth.test.mjs    # demand met within 0.5%, no water / steep cells, roads, merging, skyline shape, timing
-node tests/ui.spec.mjs        # Playwright, synthetic mode, desktop + mobile; screenshots to tests/out/
+node tests/ui.spec.mjs        # Playwright, synthetic mode, 1280x800 + 390x844 + 360x740; screenshots to tests/out/
+node tests/shots.mjs          # a screenshot tour for visual review (DOCS=1 rewrites docs/*.jpg)
 ```
 
 The terrain and growth tests need only Node 20+. The UI test needs Playwright with Chromium,
@@ -137,7 +181,7 @@ internet):
 ```sh
 cd tests/vendor && npm install && cd ../..
 npx playwright install chromium   # if Playwright is not installed yet
-node tests/ui.spec.mjs            # QUICK=1 skips the preset runs
+node tests/ui.spec.mjs            # QUICK=1 skips the preset runs; serves on port 8091 (PORT=...)
 ```
 
 `tests/make-local.mjs` writes `tests/local.html`, a copy of `index.html` wired to those local
@@ -159,6 +203,11 @@ Cloudflare Pages, S3) works the same way.
 - **Not a plan.** No farms, water supply, ports, airports, power, transit or jobs. Every
   building is a residential tower with the same plate, and the streets are the growth tree,
   not traffic engineering.
+- **The close-up is an illustration.** Terraces, roofs, trees, canals, orchards, squares and
+  attraction landmarks are drawn by rule from the land use in each cell. Their totals are not
+  measured (only street trees follow a stated density), and the detail view bends the street
+  fabric gently so lanes curve, so a building can sit a few tens of meters from the cell the
+  inspector reports.
 - **Resolution.** Terrain is sampled at 75 to 300 m per cell (about 250 m at full US scale),
   and the grid is capped at 100 tiles and about 4 million cells. Fine coastline detail, small
   rivers and narrow ridges can be lost; the street and tower layout inside a cell is a
@@ -169,11 +218,12 @@ Cloudflare Pages, S3) works the same way.
 - **Real tiles are not tested offline.** The tests run on synthetic terrain and on a mocked
   tile loader. The live path depends on the tile hosts being reachable and serving CORS
   headers. If elevation tiles fail, those areas are off limits (and generation stops with a
-  message if more than half fail). If satellite tiles fail, the app switches to the dark map.
+  message if more than half fail). If satellite tiles fail, the app switches to the dark map and the night look.
 - **Merging is per map.** Pins only merge if they are close enough to share one terrain grid
   (within about 1.8 city radii); otherwise they become separate cities even if their edges
   would have touched.
-- **Performance.** The 2.5D view draws tens of thousands of towers on a 2D canvas; on slow
+- **Performance.** The 2.5D view draws tens of thousands of towers on a 2D canvas (a full
+  redraw at zoom 14 takes roughly 60 to 80 ms in headless Chromium on two shared cores); on slow
   phones zooming at 13 to 14 can stutter. Huge grids need a few hundred MB of memory.
 - **Synthetic mode** builds its terrain on the main thread, so the page pauses for a second
   or two before growing.

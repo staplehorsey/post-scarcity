@@ -3,6 +3,9 @@
 //   post: { grid, sources, params }   (grid typed arrays may be transferred in)
 //   recv: { type:'progress', phase, pct }  pct 0..100
 //         { type:'done', result }          CityResult; its typed-array buffers are transferred
+//                                          (v1 fields plus v2: parkClass, greenFrac, attrId, parkId, and
+//                                          each road's pts; result.attractions / result.parks are plain
+//                                          arrays of objects and are structured-cloned)
 //         { type:'error', message, stack }
 import { growCity } from './growth.js';
 

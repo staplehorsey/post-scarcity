@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Breckenridge, underground: Megacity Sim</title>
+  <meta name="description" content="What it would take to rebuild all of Breckenridge Ski Resort beneath a flat city, drawn to scale.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Inter+Tight:wght@400;500;600;700&display=swap">
+  <style>
+    html, body { margin: 0; background: #f4ecd9; }
+    .ski-back { display: block; text-align: right; padding: 10px 16px 0; font: 600 13px/1 "Inter Tight", "Inter Tight Variable", system-ui, sans-serif; color: #2f5d4a; }
+    noscript { display: block; padding: 24px; font: 16px/1.5 system-ui, sans-serif; }
+  </style>
+</head>
+<body>
+  <a class="ski-back" href="./">Back to the map</a>
+  <main id="ski"></main>
+  <noscript>This explorer draws its diagrams with JavaScript. The figures are in docs/research/breckenridge-underground.md.</noscript>
+  <script type="module">
+    import { openSki } from './src/ski.js';
+    window.__ski = openSki({ container: document.getElementById('ski') });
+  </script>
+</body>
+</html>

@@ -1,0 +1,124 @@
+# Review H3: the Garden house (`elder`)
+
+Reviewer: independent critic, did not design it. Reviewed `src/homes/buildings/elder.js`, `docs/homes/elder.md`, every desktop floor and unit screenshot, two mobile ones, and browser-rendered crops of the standalone SVGs. All distances below are measured from the coordinates in the data (polylines through the drawn doors), not from the rationale.
+
+**Verdict: pass with required changes.** The parti (four wings, open gallery, court, dining room in the middle, wet room off the bedroom) is right and should be kept. But the rationale's distance claims are wrong by 50 to 60%, the "bed lift" cannot take a bed, the care rooms downstairs are drawn with theatre flats where walls should be, and the commons rule is met only by counting a 3.6 m passage as a room. None of that needs a new plan; all of it needs fixing before the public sees it.
+
+Validator: 0 errors, 1 warning (`venue-stacking`). Private 418.08 m² per home, commons 187.29 m² per household. Screenshot run: all checks passed.
+
+Standards used for the checks the validator cannot make:
+
+- Approved Document M vol. 1, category M4(3) wheelchair user dwellings (England): https://assets.publishing.service.gov.uk/government/uploads/system/uploads/attachment_data/file/540330/BR_PDF_AD_M1_2015_with_2016_amendments_V3.pdf
+- Changing Places toilets, BS 8300-2:2018 as summarised at https://www.arun.gov.uk/changing-places-toilets-guidance
+- NHS lift guidance (HTM 08-02), car sizes: https://www.england.nhs.uk/wp-content/uploads/2021/05/Lifts.pdf
+- BS 9991:2024 evacuation lifts, as summarised by Cundall: https://www.cundall.com/ideas/blog/bs99912024-new-evacuation-lift-requirements-for-fire-safety-in-residential-buildings
+- A working NHS hydrotherapy pool for comparison (Derriford): https://www.plymouthhospitals.nhs.uk/hydrotherapy
+
+## Scorecard (0 = fails, 1 = weak, 2 = sound with gaps, 3 = good)
+
+| Principle | A (two) | B (one) | C (corner + suite) | Building |
+|---|---|---|---|---|
+| Daylight and air | 2: through living space; west 15 m of the 19.6 m hall has no daylight | 2: same | 3: hall ends in a glazed garden hall; corner bedroom | 2: 16 of 32 homes face living room, loggia and both bedrooms NW or NE; court-side windows sit under a 3.6 m gallery deck; no sun study |
+| Intimacy gradient | 3 | 3 | 3: suite behind its own door | 1: no gradient at all between the square and a front door (see R6) |
+| Threshold | 3: 27 m² entry, seat, shelf, bench outside | 3 | 3 | 2: three doors a landing is good; the "porch" is an open-air deck in January |
+| Outdoor room | 2: 5.2 × 6 m loggia, recessed and private; sunless in winter in two wings | 2 | 2 | 3 |
+| Prospect and refuge | 3 | 3 | 3 | 2: long views across the court; few small places in the commons |
+| Rooms that work | 2: 2.7 m of free worktop, no dishwasher, laundry 30 m from the sink | 2: same kitchen | 2: carer sleeps 31 m from the care bed | 1: clinic, changing room and guest rooms do not work as drawn (R3, R4, R9) |
+| Children | 2: second bedroom takes grandchildren | 2 | 2 | 2: children's corner, toy library, swing in sight of the café; nursery opens into a lift lobby |
+| Older residents, universal design | 2: doors, circles, wet room good; M4(3) kitchen and WC sightline miss | 2 | 2 | 1: bath 148 to 161 m from the far doors, lift takes no bed, no alarm, no ambulance door |
+| Commons that get used | n/a | n/a | n/a | 2: named hosts and real programmes; cloister is padding; nobody has to pass a kitchen window |
+| Privacy and sound | 2: bedroom over the front hall or pool | 1: library of B north-east shares a wall with the table-tennis conservatory | 1: second (care) bedroom shares a 6 m wall with the neighbouring conservatory; suite bedroom over workshop or goods bay | 1: every loud room sits under homes; no secure line |
+| Safety, code sanity | 2 | 2 | 2 | 1: stairs discharge into lobbies with no final exit, no refuges or evacuation lifts named, drawn grid is not the structure, refuse room landlocked |
+| Biophilia | 3 | 3 | 3 | 3 |
+| Area rule | 3 | 3 | 2: 86 m² of it is a second household's flat | 1: 163 m² per household without the cloister |
+
+## Required changes, in order of importance
+
+**R1. The bath house is 148 to 161 m from the farthest front doors, not "about 100 m".** Measured under cover: north lift to the changing-room door round the cloister is 134 m either way; add 13.5 m (A north-west), 20.5 m (C north corner) or 27 m (its suite) on the home floor. East and west lifts: 81 m plus the home-floor walk. Only the south landing meets the brief (13 m). Eight doors on the way (front door, landing, lift, landing, south landing, bath house door, changing, pool), and the first 13 to 27 m are in the open air. The 117 m "short cut" crosses the orchard in the open and walks through the dining room in a dressing gown.
+Fix, in three parts: (a) make the existing 1.0 m door from the cloister into the hot-pool hall at (63.6, 72) a second front door with its own robe room, level shower, WC and Changing Places room, taken from the sauna and toy library end: east lift 20 m, north lift 74 m. (b) Put a second, small bath (hot pool, sauna, two changing rooms, about 140 m²) on the roof beside the north lift, replacing the guests' breakfast room and one guest room; the north landing then reaches a bath by lift alone. (c) West landing: 81 m remains; say so, and keep a loan chair bay in each ground landing. Then correct the rationale and the floor description ("a lift ride from every home in a dressing gown" is true for 8 homes).
+
+**R2. Dining is 64 to 83 m from the door under cover, not "within 35 m of every lift".** 35 m is the straight line across wet grass. Covered routes from lift door to dining-room door: N 52 m, W 54 m, E 56 m, S 50 m; add 13.5 to 27 m upstairs. The last 15.6 m is a pergola drawn as furniture: open sides, three times a day, in winter. Fix: make the north and south walks enclosed glazed links (real spaces, 3.6 m wide, a seat halfway), add east and west links through the kitchen garden and along the memory garden edge so each landing has a direct one (about 35 m), and state door-to-table distances honestly.
+
+**R3. The lifts cannot take a bed or a stretcher.** Each shaft is 2.4 × 3.0 m to centre lines with the 1.1 m door in the middle of the 3.0 m side, so the car is wide and about 1.9 m deep. The NHS guidance gives 1400 × 2400 mm with a 1400 door for a stretcher lift and 1800 × 2700 for a bed lift. A 2 m stretcher cannot enter. The rationale's "four bed-sized lifts" is false as drawn. Fix: enter on a short side with at least 2.4 m clear depth (swap the riser and floor store to the north end and open the lift southward into a widened landing), door 1.4 m; make at least two of the four 1800 × 2700.
+
+**R4. The clinic, changing room and care wet rooms are not rooms.** Clinic: two consulting "bays" divided by one `set.flat` screen, sharing a room with the waiting bench; nobody discusses a diagnosis there. Draw two enclosed rooms of about 16 m², a treatment room and a waiting place on the cloister. Changing: one open 138 m² room, two WCs behind stage flats, a "changing bed" (an exam couch) in the open. Draw cubicles, two family or assisted rooms and one Changing Places room (3 × 4 m, ceiling track, adult bench, WC with 1 m clear each side per BS 8300-2). Care wet rooms are 3.0 × 2.4 m centre lines (about 2.8 × 2.2 clear) with no turning circle drawn; make them 2.4 × 3.6. Pool ramp, pool hoist and steps exist only as a caption; draw them (a 1:12 ramp to 1.2 m is 14.4 m long and takes a 1.2 m lane of the 16 × 7 m tank).
+
+**R5. Nothing says who knows when someone falls.** Not one alarm, pull cord, sensor or check-in is drawn or captioned, except "the call light is off" in C's route. With robots on night care (see below) this is easy and must be explicit: a caption in each wet room and bedroom, a night-care dock in each home, and a human rule too (R12). Also no ambulance door: only the west landing has a wide door to the outside (through the scooter garage). North is through a shop and a 1.0 m door or 51 m via the front hall; south and east are 105 m from the front door. Give every ground landing its own 1.4 m door to the outside. The same door is the dignified way out after a death; today that route is through the café side of the cloister.
+
+**R6. There is no line between the public and a front door.** Sixteen doors lead out of the ground floor. The front hall is joined to the cloister by a 3.6 m opening with no door; the shop, the nursery, the toy library, the laundry and the scooter garage each open straight into a residents' lift landing; from any landing the lift goes to a gallery of front doors. For a resident with dementia the same openness runs the other way: memory garden, 1.2 m gate to the orchard, cloister, front hall, bus stop. Fix: three zones drawn with a tone or a line. Public by day: Street Room, café, shop, repair café, front hall, orchard walk. House: cloister, Long Table, library, workshops. Residents only: landings, lifts, bath house, care wing. Take out the shop and nursery doors into the landings; make the memory garden gate to the orchard a staff-height latch gate inside a hedge; put the care suite door, not the cloister, on the memory garden.
+
+**R7. The cloister is a corridor counted as 778 m² of commons.** It is 3.6 m wide for 216 m (about 2.3 m clear between benches and planters), and it is the only indoor way between every ground-floor room. Without it commons are 163 m² per household, 12% under the rule. The benches are real (four a side, gaps of 12 to 17 m) and that is worth something, but it is not a room. Fix: classify the 3.6 m loop as circulation and earn the 700 m² honestly: the roof bath (R1b), enclosed dining links (R2), four garden rooms where the loop widens to 7.2 m at the axis doors, and one shared room per home floor (R8).
+
+**R8. The four home floors are identical, and so are the four corners.** One floor type repeats on levels 1 to 4; the conservatories differ by corner (citrus, palm, fern, jigsaw) but not by level. A person with moderate dementia who steps out of the wrong lift sees their own landing. Front doors carry nothing personal. Fix: give each level its own planting, colour and conservatory programme (16 different rooms; list them), a memory shelf and a different door colour at each front door, and the floor number readable from the gallery. Needs a toolkit change (per-level overrides).
+
+**R9. Guest rooms have no WC, a stepped shower and no turning space.** Four 32 m² rooms on the roof with a 0.9 m `shower`, a basin and a cot. The visitors of people in their eighties are often in their eighties. Give each a wet room with WC; two fully accessible. The guest corridor (24 × 1.8 m) has no window.
+
+**R10. Bedrooms beside and above noise that the validator does not see.** (a) C's second bedroom, the one captioned "takes a care bed", shares its whole court-side wall with the next landing's conservatory: table tennis for C east corner, the piano room for C south corner. (b) B north-east's library shares a wall with the table-tennis room. (c) Under level 1: repair café under C north's two bedrooms; workshop (table saw, lathe) under its suite bedroom; goods bay under C west's suite bedroom and A north-west's second bedroom; physiotherapy gym under B south-west's main bedroom; nursery under C east's bedrooms; pool hall under A south-east's bedrooms. Fix: move table tennis and the piano to the landing side or the ground floor; put a store or bathroom against the conservatory wall in C; swap workshop and library (the library is already under bedrooms and is quiet); note delivery hours; show the acoustic floor in the section.
+
+**R11. Kitchens fail the wheelchair standard they cite.** M4(3) asks 6,130 mm of worktop including fittings for two bedspaces (6,530 for three or four), a 2.2 m height-adjustable section with sink and hob, and an oven at 800 to 900 mm. A and B have a 4.2 m run plus fridge and a wall oven across the room: 5.5 m. C: 5.7 m. Free worktop is about 2.7 m in a 418 m² home. No dishwasher is drawn in any home, so the "turning circle with the dishwasher open" cannot be checked. Fix: an L or a second run with dishwasher (drawer type, raised), 1.5 m clear in front of everything, caption the rise-and-fall section, a powered opener on the window behind the sink.
+
+**R12. The claim "living alone is never living unseen" is not built.** Each lift sits between the two homes it serves. C's residents reach the west lift in 19 m without passing A's kitchen; A's and B's front doors lie between their lift and their own kitchen window. Nobody has to pass anybody's kitchen window; only people out for a walk do. Fix: put the kitchen, not the entry, at the lift end of A and B (mirror the east 12 m of the plan) so the two households of a landing pass each other's sink; put the floor's post and parcel shelf in one conservatory per floor so there is a daily errand along the gallery; add the missing social rule to the rationale (a place card at the Long Table, a landing host who knocks).
+
+**R13. Fire and structure, to "an engineer would not laugh" level.** Stairs open only into the landings; no stair has a door to the outside at ground. No refuge or evacuation lift is named, in a building whose residents cannot use stairs; BS 9991:2024 expects an evacuation lift at each stair location with a 1500 × 2100 waiting area. The open gallery and four cores make horizontal escape to another wing easy: say so, draw the waiting areas (take the mailboxes and bench out of them), name the lifts. The drawn grid is 7.2 m both ways, but party walls are at 31.2 and 62.4 and the rationale's bearing lines are at 0 / 6.0 / 8.4 / 14.4; the 7.2 line runs down the middle of every hall. Draw the real grid. Recycling has a door only into the cloister: bins leave through the winter garden. Give it an outside door.
+
+## Recommended changes
+
+1. **Let a frail person live in half the home.** 418 m² means 24 m from bed to front door, 16 m to the kettle, 17 m from sofa to the nearer WC, 35 m from the second bedroom to the front door. Draw an "everyday core" (bedroom, wet room, loggia, living, kitchen, entry: about 230 m²) and a door across the hall at x = 8.4 so the west end can be shut and left to the robots. Move A's laundry next to the kitchen as in C.
+2. **WC seen from the pillow.** In A and B the sightline from the bed through the wet-room door misses the WC by 2 m. Put the WC on the north wall opposite the door, or turn the bed. In C shift the bed 0.3 m east: the west side has 1.05 m, under the 1.2 m manoeuvring square.
+3. **A rail to hold.** Bed to WC is 7.0 m (9.3 m from the far side) with 4 m of open floor. A dado rail on the bedroom's west wall is broken by a cupboard and two doors; move the cupboard. Caption "six steps" as what it is: about seventeen with a walker.
+4. **Glaze the galleries.** Commit to winter screens and draw them; an older person's porch should be wind-tight. Balustrade height and planting toward the 15 m drop should be stated.
+5. **Orientation.** Keep the 45° turn, but mirror the plan in the two wings whose garden side faces NW and NE so the open loggia is always on the sunnier of its two possible sides, or say plainly which homes get no winter sun in living room and bedroom. Add a sun study of the court: at 52° N a 19 m wall shades the whole court at midwinter noon.
+6. **Scooters and wheelchair space.** One 69 m² garage by the west lift serves 32 homes up to 108 m away. Draw a charging bay (1100 × 1700 mm with a socket, per M4(3)) in each entry and at each ground landing.
+7. **Dining kitchen service.** A 69 m² kitchen in the middle of the court is supplied through the cloister and the dining room. Draw a service way from the goods bay (see robots).
+8. **Hot pool.** 38 °C with "steps and a rail" only; add a hoist or a transfer wall, a time notice and a cool seat. The 32 °C main pool is a fair compromise between swimming and therapy (the hospital pool cited runs 35.5 to 37 °C at 1.0 to 1.3 m); state the depth.
+9. **Suites and the household rule.** A student lodger or carer in 86 m² is a second household under the brief. Either say the suite is for family, or count it.
+10. **The hero figure "379 m² of terraces and gardens per household"** includes 1,797 m² of solar roof and 3,110 m² of gallery deck. Gardens proper are about 195 m² per household plus the 31 m² loggia.
+
+## Robots (direction change, point 3)
+
+- **Spaces sized for staff that should change.** House laundry and linen (86 m²), goods in and cold store (86 m²), the porter's reception in the front hall, the "nurse by night" desk in the care suite, and the bath house reception are sized for people on shift. Shrink laundry and goods to robot-served stores of about 40 m² each and give the freed 90 m² to the commons deficit (R7). The care suite's desk becomes the kitchen table the rationale already wants. Keep the cooks, menders, growers and bath keepers: they are residents and neighbours doing it by choice, and the rooms are the right size for that.
+- **Docks.** The 5.8 m² store on every landing ("the floor's vacuum") is the natural floor dock: say so, 24 of them. Add a night-care dock in each home (the store or the dressing room, on the hoist line) and a pool-side dock for the lifting robot in the bath house.
+- **Service ways.** There is no goods lift and no back route: robots would share four passenger lifts and the cloister with people on walkers. Make one core (west, by the goods side) a goods and robot lift opening to a service door outside, run a service lane along the outer face of the street wing to the goods bay, and a covered robot path from goods to the dining kitchen that does not cross the dining room. Parcel hatch beside each front door (the shelf is already there).
+- **Home layouts.** Robot lifting removes the need for a ceiling track as the primary means; keep ceilings hoist-ready (M4(3) asks for 200 kg) but stop captioning the track as the plan's answer. What the robot needs is floor: 1.5 m clear on one side of the bed (present in A and B, 1.05 m on C's west side) and 0.95 m doors (present). Night care by robot means the carer no longer has to sleep within earshot, which removes the real defect of C (31 m from suite bed to care bed). The suite then stands on its better meaning: a daughter, a friend, a lodger, there by choice. Say that, and give A and B the same possibility by making the second bedroom and its bathroom closable as a guest wing.
+- **Cleaning** answers most of "is 418 m² a burden"; distance and falls remain (recommended 1 to 3).
+
+## Keep
+
+- Wet room directly off the main bedroom by a sliding door; 6 × 6 m bedrooms with 2.1 m each side of the bed; the 1.8 m glazed door from bedroom to loggia (a bed can be wheeled into the air).
+- Three indoor walking loops in A and B (hall, winter garden, kitchen, crossing; living, loggia, hall): good for restlessness, never a dead end.
+- C's garden hall, the entry rooms with seat and shelf, the bench outside every door.
+- Three doors to a landing, four cores, 15.8 m to a stair, seats actually drawn every 11 to 17 m on gallery, cloister and roof.
+- The Long Table in the middle, the kitchen garden with seated beds beside it, the memory garden's single loop with landmarks.
+- The Street Room, repair café, school door and nursery share: this is what stops it being an island. Zone it; do not close it.
+- Thirty-two households: right size to know every name.
+
+## Walk-throughs
+
+**(a) 3 am, bed to toilet, with a walker.** A/B: 7.0 m from the west side of the bed, 9.3 m from the east; one sliding door, no threshold, one turn; skirting lights captioned; nothing to hold for 4 m. C: 7.1 m and 9.8 m. All inside the bedroom suite, never through the living room. Pass, with the rail and sightline fixes.
+**(b) Breakfast in a wheelchair.** Turning circle clear, 2.9 m between table and counter, knee space captioned under sink and hob. Fridge at the end of the run, oven 4 m away on the far wall with a cupboard beside it, no landing shelf, no dishwasher, 2.7 m of worktop, window handle out of reach behind the sink. Works, meanly.
+**(c) Dressing gown to the bath.** A north-west: door, 6 m of open deck, landing, lift, landing, 134 m of cloister (about nine benches), south landing, bath house door, changing: 148 m, eight doors, cold for the first stretch. See R1.
+**(d) The widower, day three.** What draws him: post on the landing, the conservatory by the lift, a laid place at the Long Table, the menders on Wednesday. What notices: nothing designed. His kitchen window is on no one's route. See R5, R12.
+**(e) Dementia.** Indoors the loops are good. Outside the front door: an open deck, four identical corners, four identical floors, a lift to a ground floor with sixteen exits. The memory garden loop is real but gated to the public orchard. See R6, R8.
+**(f) A fall in the bathroom.** Sliding doors cannot be blocked by a body: good. No alarm drawn. Crew arrives at a front hall 51 to 105 m from the right lift, into a car a stretcher will not fit, then 6 to 27 m of gallery, a 1.0 m front door, a 2.4 m hall and a 0.95 m bedroom door (these are fine). See R3, R5.
+**(g) A daughter for a month.** C: excellent, her own door, shower and kitchenette, one lockable door between. A: the second bedroom with the bathroom opposite, but that is also the "bad night" room, and all her movements pass the main bedroom door. B: guest room, same remark.
+**(h) Grandchildren, wet Sunday.** Children's corner and toy library by the east lift, baking in the teaching kitchen, table tennis upstairs, tomatoes in the glasshouse; all under cover except the swing. Sleepover on the roof in a room with no toilet. Whether children may use the pool is not said.
+**(i) End of life at home.** The main bedroom takes a profiling bed with a carer each side, a window ahead and the loggia beside; family in the next room or the suite. The lift is the obstacle, in and out.
+**(j) The public.** Café, shop and Street Room face the square and work. The price is R6.
+**(k) Noise.** R10. The music room is the best placed (under living rooms, closed at ten); the workshop and goods bay are the worst.
+
+## The drawings as communication
+
+A lay reader can imagine the home: the units are furnished, captioned and convincing, and "A bad night, then a good morning" is the best route on the site. The ground floor reads as a real place. Weak: the home floor at page scale is four indistinguishable quarters with no room names; the care wing, clinic and changing room look empty because they are; the roof is two thirds solar panels. Filler captions: "Six steps from bed", "everyone waves", "a lift ride from every home in a dressing gown", "within 35 m of all four lifts". Three of the four building routes (on wheels, the granddaughter, the widower) are in the data and never appear on the page.
+
+## Toolkit issues
+
+1. `app.js` lines 269 and 332 show `routes[0]` only. Add a route picker; this building has four building routes and the best ones are hidden.
+2. A floor type cannot vary by level (R8). Add per-level overrides for space names, notes and furniture.
+3. A window may only face outdoors, which forced the gallery to be modelled as open air. Allow a window onto a glazed `gallery` or `wintergarden` that itself has windows, as units already can.
+4. No covered-walk space type: the "glass-roofed walks" are pergola furniture and invisible to travel checks.
+5. Missing furniture: profiling (hospital) bed, ceiling-track line, pool hoist, pool ramp and steps, adult changing bench, cubicle partition (the architect used `set.flat`), grab rail, walker, wheelchair, mobility scooter and charger, call point, robot dock. `dishwasher` exists but `kitchenRun` cannot place one.
+6. Validator gaps that let this building through: distance from each front door to named daily destinations across floors (the 60 m rule), seat spacing along walk spaces, bedrooms against noisy non-venue commons (conservatories with table tennis or a piano), lift car depth and door side, a final exit at each stair, service rooms with no outside door, M4(3) worktop length, floor-level furniture against walls.
+7. Labels: "Library and study" sits on the door swing in A and B; "Suite sitting room" sits on its kitchenette and "Garden hall" on its tree in C; the mobile ground floor falls back to a 15-item key. The zoom control centres on the court void, so the first zoomed view is blank.
+8. Unit route lines overlap themselves into a tangle in the hall; offset repeated passes.
+9. The schedule counts PV roofs and gallery decks as "terraces and gardens"; give them their own line.
+10. Compass names: "North landing" is drawn top right and "C west corner" top left; with `north: 45` the labels are correct but a reader cannot tell. Put the wing names on the plan margin.
