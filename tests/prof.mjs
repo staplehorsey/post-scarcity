@@ -16,7 +16,7 @@ try { await fetch(`http://localhost:${PORT}/index.html`); } catch {
 const browser = await pw.chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
 page.on('pageerror', (e) => console.log('pageerror', e.message));
-await page.goto(`http://localhost:${PORT}/tests/local.html?synthetic=1${process.env.HASH || '#p=36.27,-121.81,100,Big+Sur&s=4500&f=30'}${process.env.THEME ? '&t=' + process.env.THEME : ''}`);
+await page.goto(`http://localhost:${PORT}/tests/local.html?synthetic=1${process.env.HASH || '#p=37.7749,-122.4194,100,San+Francisco&s=4500&f=30'}${process.env.THEME ? '&t=' + process.env.THEME : ''}`);
 await page.waitForFunction(() => ['done', 'error'].includes(document.body.dataset.status), null, { timeout: 240000 });
 const zooms = process.argv.slice(2).map(Number); if (!zooms.length) zooms.push(14, 15);
 for (const z of zooms) {

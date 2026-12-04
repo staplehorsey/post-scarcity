@@ -451,6 +451,42 @@ details[open] > summary::before { transform: rotate(45deg); }
 .credits { padding-top: 16px; border-top: 1px solid var(--line); margin-top: 10px; }
 .credits p { margin: 0; }
 
+/* ------------------------------------------------------------ city search */
+
+.csearch { position: relative; margin: 0 0 12px; text-align: left; }
+.csearch__field { position: relative; }
+.csearch__icon {
+  position: absolute; left: 13px; top: 50%; width: 18px; height: 18px; transform: translateY(-50%);
+  fill: none; stroke: var(--dim); stroke-width: 1.9; stroke-linecap: round; pointer-events: none;
+}
+.csearch__input.text-input { padding: 0 44px 0 40px; min-height: 46px; font-size: 16px; font-variant-numeric: normal; text-overflow: ellipsis; }
+.csearch__input::placeholder { color: var(--dim); opacity: 1; }
+.csearch.is-open .csearch__input { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.csearch:focus-within .csearch__icon { stroke: var(--accent); }
+.csearch__clear {
+  position: absolute; right: 1px; top: 1px; bottom: 1px; width: 44px; display: grid; place-items: center;
+  background: none; border: 0; border-radius: 10px; color: var(--dim); cursor: pointer;
+}
+.csearch__clear[hidden] { display: none; }
+.csearch__clear:hover { color: var(--text); }
+.csearch__clear svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.csearch__list {
+  position: absolute; z-index: 30; left: 0; right: 0; top: calc(100% + 6px); margin: 0; padding: 5px; list-style: none;
+  max-height: min(336px, 46vh); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
+  background: var(--panel-solid); border: 1px solid var(--line-strong); border-radius: 14px; box-shadow: var(--shadow);
+}
+.csearch__list[hidden] { display: none; }
+.csearch__opt {
+  display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; min-height: 44px; padding: 8px 10px 8px 12px;
+  border-radius: 10px; border: 1px solid transparent; cursor: pointer; line-height: 1.25; align-content: center;
+}
+.csearch__name { font-weight: 600; font-size: 15px; color: var(--text); }
+.csearch__where { font-size: 13px; color: var(--muted); }
+.csearch__opt[aria-selected="true"] { background: var(--accent-soft); border-color: var(--accent-line); }
+.csearch__opt[aria-selected="true"] .csearch__name { color: var(--accent-hi); }
+.csearch__note { padding: 10px 12px; font-size: 13.5px; line-height: 1.4; color: var(--muted); }
+.csearch--empty { margin: 0 auto 14px; max-width: 340px; }
+
 /* ------------------------------------------------------------ empty state + toast */
 
 .empty {

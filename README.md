@@ -1,4 +1,4 @@
-# Megacity
+# Post Scarcity Sim
 
 Drop a pin anywhere on Earth and grow one garden city big enough for everyone in the United
 States. The city is procedural and organic, not a grid. It reaches for the coast, the lakes
@@ -73,6 +73,14 @@ imagery, place names or existing cities.
   land the same floor area needs at 15, 30, 60 and 120 floors.
 - **"About the size of".** The total, and each pin's own city, is compared with the nearest of
   68 reference areas (states, large cities, a few countries).
+- **City search.** Type a city into the box at the top of "Where it grows" (or on the opening
+  card) and pick a suggestion to fly there and drop a pin named after it. The matching is done
+  in the page, with no geocoding service: about 9,700 places (the 10,000 most populous, every US
+  place of 50,000 people or more, and national capitals) in `src/data/cities.js`, fetched the
+  first time the box is used. It forgives typos, missing accents and missing spaces ("sanfransisco",
+  "sao paolo", "munchen", "new yrok"), takes a state or country after the name ("portland, me"),
+  and accepts pasted coordinates ("37.77, -122.42"). The opening card's default is San Francisco.
+  City names appear only in the search box and as the pin's name; the map itself stays unlabelled.
 - Pins, presets, merging cities, shareable links, a phone layout, and an offline mode.
 
 ## How it works
@@ -281,6 +289,15 @@ greens. `tests/compare.test.mjs` checks the arithmetic.
   others. See the [full source attribution](https://github.com/tilezen/joerd/blob/master/docs/attribution.md).
 - **Reference areas:** US Census Bureau (states, cities), UN Statistics Division (countries);
   see "The numbers".
+- **City names and locations:** [GeoNames](https://www.geonames.org/),
+  [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). `src/data/cities.js` is built by
+  `tests/tools/build-cities.mjs` from two npm packages of GeoNames data: `@gadicc/geonames-cities`
+  1.0.1 (CC-BY-4.0; GeoNames cities15000 and admin1 codes of 10 November 2026: names, regions,
+  coordinates, ranking) and `all-the-cities` 3.1.0 (MIT package of GeoNames cities1000, about
+  2019; used only for approximate populations and to mark capitals). The data is modified: a
+  subset of places and columns, coordinates to 3 decimals, populations rounded. A short list of
+  other names people type ("NYC", "Munchen", "Bombay") is kept in the build script. The credit
+  is shown in the panel footer and under Sources in "About the numbers".
 - **Map library:** [Leaflet](https://leafletjs.com) 1.9.4 from cdnjs. Fonts: Fraunces and
   Inter Tight from Google Fonts.
 
@@ -324,6 +341,9 @@ node tests/compare.test.mjs   # reference areas, "about the size of" phrasing, c
 node tests/ui.spec.mjs        # Playwright: synthetic mode at 1280x800 + 390x844, the real ski explorer at three
                               # sizes, the relief map on mocked tiles, live controls, presets; screenshots to tests/out/
                               # ONLY=desktop|mobile|ski|relief|live|preset runs one part
+node tests/search.test.mjs    # city search: the gazetteer, ranking, accents, typos, coordinates, speed per keystroke
+node tests/search.spec.mjs    # Playwright (port 8211): the search box by keyboard and touch at 1280x800 + 390x844,
+                              # pasted coordinates, the pin limit, the San Francisco default; ONLY=desktop|mobile
 node tests/shots.mjs          # a screenshot tour for visual review (DOCS=1 rewrites docs/*.jpg)
 ```
 

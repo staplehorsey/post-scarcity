@@ -1,13 +1,14 @@
 // Preset pin sets. Shares are relative weights; the app normalizes them to 100%.
 // Coordinates are [lat, lon] in WGS84 degrees.
+// The first preset is the default: the empty state's "Try ..." button loads it (DEFAULT_PRESET).
 
 export const PRESETS = [
   {
-    id: 'big-sur',
-    name: 'California coast',
-    blurb: 'Big Sur to Monterey Bay. Cliffs, redwoods, open Pacific.',
+    id: 'san-francisco',
+    name: 'San Francisco',
+    blurb: 'The Golden Gate, the bay and the open Pacific.',
     group: 'us',
-    pins: [{ name: 'Big Sur', lat: 36.27, lon: -121.81, share: 1 }],
+    pins: [{ name: 'San Francisco', lat: 37.7749, lon: -122.4194, share: 1 }],
   },
   {
     id: 'baja',
@@ -57,7 +58,7 @@ export const PRESETS = [
     blurb: 'Three cities splitting the country between them.',
     group: 'split',
     pins: [
-      { name: 'Big Sur', lat: 36.27, lon: -121.81, share: 40 },
+      { name: 'San Francisco', lat: 37.7749, lon: -122.4194, share: 40 },
       { name: 'Boulder', lat: 40.01, lon: -105.27, share: 35 },
       { name: 'La Paz', lat: 24.14, lon: -110.31, share: 25 },
     ],
@@ -101,6 +102,8 @@ export const PRESETS = [
     pins: [{ name: 'Queenstown', lat: -45.03, lon: 168.66, share: 1 }],
   },
 ];
+
+export const DEFAULT_PRESET = PRESETS[0];
 
 export const PRESET_GROUPS = [
   { id: 'us', label: 'Across North America' },

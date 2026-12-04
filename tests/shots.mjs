@@ -1,5 +1,5 @@
 // Screenshot tour for visual review: node tests/shots.mjs [tag]
-// Serves the repo on :8091 (PORT), grows the Big Sur preset on synthetic terrain and saves
+// Serves the repo on :8091 (PORT), grows the default city (one pin at San Francisco) on synthetic terrain and saves
 // frames to tests/out/. Uses tests/mocks/worker-v2.js while src/growth.js lacks the v2 fields.
 import { createRequire } from 'node:module';
 import { spawn, execSync } from 'node:child_process';
@@ -77,7 +77,7 @@ const timeRedraw = (page, n = 5) => process.env.NOTIME ? Promise.resolve({ media
   ts.sort((a, b) => a - b); return { median: ts[n >> 1], max: ts[n - 1], towers: d.lastTowerCount };
 }, n);
 
-const HASH = process.env.HASH || '#p=36.27,-121.81,100,Big+Sur&s=4500&f=30';
+const HASH = process.env.HASH || '#p=37.7749,-122.4194,100,San+Francisco&s=4500&f=30';
 const page = await open({ width: 1280, height: 800 }, HASH);
 const P = await places(page);
 await page.evaluate(() => { document.getElementById('zoomHint').hidden = true; });

@@ -10,7 +10,7 @@ import { compareArea, capitalize } from './compare.js';
 import { REGION_SOURCES, US_TOTAL_SQMI, REFERENCE_AREAS } from './data/regions.js';
 const compareRefCount = () => REFERENCE_AREAS.length;
 import { getPattern, patternId, DEFAULT_PATTERN, PATTERNS } from './patterns.js';
-import { PRESETS, PRESET_GROUPS, US, TOWER, SCENARIOS, DEFAULTS as SCN_DEFAULTS, SQFT_PER_ACRE } from './presets.js';
+import { PRESETS, PRESET_GROUPS, DEFAULT_PRESET, US, TOWER, SCENARIOS, DEFAULTS as SCN_DEFAULTS, SQFT_PER_ACRE } from './presets.js';
 import {
   ensurePanes, pinIcon, PIN_COLORS, CityView, DetailLayer, TerrainOverlay, DETAIL_ZOOM, PICK_ZOOM,
   attractionIcon, attractionFamily, glyphFor, THEMES,
@@ -20,6 +20,7 @@ import { BUILD, versioned, refreshWorkerModules } from './version.js';
 import { ATTRACTIONS, ATTRACTION_SOURCES } from './data/attractions.js';
 import { MADRID } from './data/madrid.js';
 import { BRECK } from './data/breckenridge.js';
+import { createCitySearch } from './search.js';
 
 // ---------------------------------------------------------------- constants
 
@@ -245,6 +246,24 @@ function addPin({ lat, lon, name, weight = 1, pattern = DEFAULT_PATTERN }, { sil
   return pin;
 }
 
+// A place chosen in the city search (or coordinates pasted there): fly there and drop a pin
+// named after it. With pins already down it adds another, like a click on the map.
+let citySearches = [];
+function placeFromSearch({ name, lat, lon }) {
+  if (state.running) return 'Wait for the city to finish growing, or cancel it first.';
+  if (state.pins.length >= MAX_PINS) return `You can place up to ${MAX_PINS} pins. Remove one to add another city.`;
+  const fromCard = els.emptyState.contains(document.activeElement);
+  setDropMode(false);
+  const pin = addPin({ lat, lon, name: name ? name.slice(0, 40) : undefined });
+  if (!pin) return 'That pin could not be placed.';
+  if (state.pins.length === 1) flyTo([lat, lon], 9);
+  else fitTo(L.latLngBounds(state.pins.map((p) => [p.lat, p.lon])).pad(0.6), { maxZoom: 9 });
+  // the card on the map goes away with the first pin: on a phone put the keyboard away, otherwise carry on in the panel's box
+  if (window.innerWidth < 700) document.activeElement?.blur?.();
+  else if (fromCard) citySearches[0].input.focus({ preventScroll: true });
+  return true;
+}
+
 function removePin(id) {
   if (state.running) { announce('Wait for the city to finish growing, or cancel it first.'); return; }
   const i = state.pins.findIndex((p) => p.id === id);
@@ -324,6 +343,7 @@ function renderPins() {
   const n = state.pins.length;
   els.pinCount.textContent = n ? `${n} of ${MAX_PINS}` : '';
   els.dropBtn.disabled = n >= MAX_PINS;
+  for (const cs of citySearches) cs.setLimit(n >= MAX_PINS ? `All ${MAX_PINS} pins are placed. Remove one to add another city.` : '');
   els.dropBtnLabel.textContent = n ? 'Add another pin' : 'Drop a pin';
   els.emptyState.hidden = n > 0 || state.running;
   els.pinsEmpty.hidden = n > 0;
@@ -1610,6 +1630,7 @@ function renderAbout() {
       <li>Parks, street trees and access to green: the city of Madrid's own figures. ${parkSrc.map((x) => link(x.url, x.title)).join('; ')}. <a href="docs/research/madrid-parks.md">Research notes</a>.</li>
       <li>Reference areas: ${REGION_SOURCES.map((x) => link(x.url, x.title)).join('; ')}.</li>
       <li>Allowance for elevators, stairs and structure: <a href="docs/homes/audit-numbers.md">reference homes audit</a> (est.).</li>
+      <li data-about="geonames">City names and locations: ${link('https://www.geonames.org/', 'GeoNames')}, ${link('https://creativecommons.org/licenses/by/4.0/', 'CC BY 4.0')}. The city search uses a list of the world's larger cities kept with the page; nothing you type is sent anywhere, and no place names are drawn on the map.</li>
     </ul>`;
   els.emptyText.textContent = `Pick the place you think is the best on the planet. We will fit ${nf1.format(US.population / 1e6)} million people there and show you the garden city they would make.`;
   els.pinsHelp.textContent = `Add up to ${MAX_PINS} pins to split the population. Pins close together grow into one city.`;
@@ -1663,13 +1684,18 @@ function bindUI() {
     'cancelBtn', 'errorBox', 'stats', 'statsHeadline', 'statsSub', 'statsGrid', 'statsPins', 'statsWarn', 'statsMeta', 'displaySec',
     'tradeoff', 'tradeoffNote', 'tradeoffBars', 'greenBlock', 'parksTable', 'mixNote', 'mixChips', 'mixHelp', 'mixSliders', 'seed', 'reroll', 'density', 'skyline', 'landPer', 'landPerOut', 'landPerNote', 'circ', 'circOut', 'circNote', 'legendSec', 'legendList', 'legendNote', 'legendAll',
     'attrCard', 'attrBody', 'attrClose', 'skiModal', 'skiStage', 'skiClose', 'skiFull', 'aboutBody', 'emptyText',
-    'opacity', 'opacityOut', 'emptyState', 'emptyDrop', 'emptyPreset', 'zoomHint', 'zoomHintBtn', 'zoomHintWalk', 'walkBtn', 'live', 'downtownBtn'];
+    'opacity', 'opacityOut', 'emptyState', 'emptyDrop', 'emptyPreset', 'citySearch', 'emptySearch', 'zoomHint', 'zoomHintBtn', 'zoomHintWalk', 'walkBtn', 'live', 'downtownBtn'];
   for (const id of ids) els[id] = $(id);
   renderChips();
   renderAbout();
   els.dropBtn.addEventListener('click', () => setDropMode(!state.dropMode));
   els.emptyDrop.addEventListener('click', () => setDropMode(true));
-  els.emptyPreset.addEventListener('click', () => applyPreset('big-sur', true));
+  els.emptyPreset.textContent = `Try ${DEFAULT_PRESET.name}`;
+  els.emptyPreset.addEventListener('click', () => applyPreset(DEFAULT_PRESET.id, true));
+  citySearches = [
+    createCitySearch(els.citySearch, { id: 'cityInput', onPick: placeFromSearch }),
+    createCitySearch(els.emptySearch, { id: 'emptyCityInput', onPick: placeFromSearch, limit: 5 }),
+  ];
   els.genBtn.addEventListener('click', generate);
   els.cancelBtn.addEventListener('click', cancel);
   els.sheetToggle.addEventListener('click', () => openSheet(els.panel.dataset.open !== 'true'));

@@ -21,11 +21,11 @@
     // release. It is appended to the stylesheet and the entry module, and an import map adds
     // it to every module the page imports, so one release is never mixed with another.
     (function () {
-      var BUILD = '2026.12.04-6';
+      var BUILD = '2026.12.04-7';
       window.MEGACITY_BUILD = BUILD;
       var base = document.getElementById('srcBase').href; // absolute URL of src/
       var modules = ['app.js', 'render.js', 'relief.js', 'growth.js', 'config.js', 'compare.js', 'patterns.js', 'version.js', 'geo.js', 'terrain.js', 'synthetic.js', 'presets.js',
-        'ski.js', 'worker.js', 'data/madrid.js', 'data/attractions.js', 'data/breckenridge.js', 'data/regions.js'];
+        'ski.js', 'worker.js', 'search.js', 'data/cities.js', 'data/madrid.js', 'data/attractions.js', 'data/breckenridge.js', 'data/regions.js'];
       var map = { imports: {} };
       modules.forEach(function (m) { map.imports[base + m] = base + m + '?v=' + BUILD; });
       var im = document.createElement('script');
@@ -120,7 +120,8 @@
             <h2 id="pinsH" class="sec__title">Where it grows</h2>
             <span id="pinCount" class="sec__aside"></span>
           </div>
-          <p id="pinsEmpty" class="muted">No pins yet. Click the map to drop one, or start from a place below.</p>
+          <div id="citySearch" class="csearch csearch--panel"></div>
+          <p id="pinsEmpty" class="muted">No pins yet. Search for a city, click the map to drop one, or start from a place below.</p>
           <ol id="pinList" class="pin-list"></ol>
           <button id="dropBtn" class="btn btn--ghost btn--block" type="button" aria-pressed="false">
             <svg viewBox="0 0 24 24" class="btn__icon" aria-hidden="true"><path d="M12 21s-6.5-6.2-6.5-11.3A6.5 6.5 0 0 1 18.5 9.7C18.5 14.8 12 21 12 21z"/><circle cx="12" cy="9.6" r="2.3"/></svg>
@@ -243,6 +244,7 @@
         <footer class="credits small muted">
           <p class="credits__more">More: <a href="build.html">The Build: materials and robots</a></p>
           <p>Relief map drawn from AWS Terrain Tiles (Mapzen / Tilezen elevation data). No imagery or place names. Built with Leaflet.</p>
+          <p>City names and locations: <a href="https://www.geonames.org/" target="_blank" rel="noopener">GeoNames</a>, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>.</p>
         </footer>
       </div>
 
@@ -259,9 +261,10 @@
     <div id="emptyState" class="empty" role="region" aria-labelledby="emptyH">
       <h2 id="emptyH" class="empty__title">Drop a pin anywhere on Earth</h2>
       <p id="emptyText" class="empty__text"></p>
+      <div id="emptySearch" class="csearch csearch--empty"></div>
       <div class="empty__actions">
         <button id="emptyDrop" class="btn btn--primary" type="button">Drop a pin</button>
-        <button id="emptyPreset" class="btn btn--ghost" type="button">Try Big Sur</button>
+        <button id="emptyPreset" class="btn btn--ghost" type="button">Try San Francisco</button>
       </div>
     </div>
 
