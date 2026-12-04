@@ -1,0 +1,386 @@
+<!doctype html>
+<html lang="en" data-theme="day" data-mode="scout" data-stop="orbit">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Everyone Fits: HUD mock</title>
+  <meta name="description" content="Interactive design mock of the game layer for Megacity Sim. The map is a stand-in captured from the app; nothing here runs the growth engine.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500..800&family=Inter+Tight:wght@400;500;600;700&display=swap">
+  <link rel="stylesheet" href="hud-mock.css">
+</head>
+<body>
+<!-- Icon set. One 24 px grid, 1.75 px round strokes; shapes with class "t" carry a soft tint of the stroke colour.
+     design/icons.svg is the same sheet as a standalone file (written by tests/hud-shots.mjs). -->
+<svg id="iconSheet" xmlns="http://www.w3.org/2000/svg" width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <defs>
+    <!-- tools -->
+    <symbol id="i-scout" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path class="t" d="M15.6 8.4l-2 5.2-5.2 2 2-5.2z"/><circle cx="12" cy="12" r=".6"/><path d="M12 2v1.5M12 20.5V22M2 12h1.5M20.5 12H22"/></symbol>
+    <symbol id="i-found" viewBox="0 0 24 24"><path class="t" d="M12 21.5s-6.2-5.7-6.2-10.6a6.2 6.2 0 0 1 12.4 0c0 4.9-6.2 10.6-6.2 10.6z"/><path d="M12 14.5V9.6"/><path d="M12 11.4c-2.2 0-3.2-1.2-3.2-2.9 2 0 3.2 1 3.2 2.900"/><path d="M12 9.800c0-1.700 1-2.900 3.100-2.900 0 1.800-1.100 2.900-3.100 2.900"/></symbol>
+    <symbol id="i-shape" viewBox="0 0 24 24"><path d="M4 7h9M17.500 7H20M4 12h2.500M11 12h9M4 17h10M18.500 17H20"/><circle class="t" cx="15.250" cy="7" r="2.250"/><circle class="t" cx="8.750" cy="12" r="2.250"/><circle class="t" cx="16.250" cy="17" r="2.250"/></symbol>
+    <symbol id="i-walk" viewBox="0 0 24 24"><circle class="t" cx="13" cy="4.500" r="2"/><path d="M9.500 21.500l2-5.500-2.300-2.200 1.300-5.300 3 .9 1.800 3 2.700 1"/><path d="M10.500 8.500L7.500 10l-.8 3M12.300 14.800l2.900 2.700.8 4"/></symbol>
+    <symbol id="i-photo" viewBox="0 0 24 24"><path class="t" d="M3.500 8.500a2 2 0 0 1 2-2h2.200l1.300-2h6l1.300 2h2.200a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/><circle cx="12" cy="12.700" r="3.400"/><path d="M17.800 9.700h.2"/></symbol>
+    <!-- utilities -->
+    <symbol id="i-atlas" viewBox="0 0 24 24"><path class="t" d="M3.500 6.200l5.500-2 6 2 5.500-2v13.600l-5.500 2-6-2-5.500 2z"/><path d="M9 4.200v13.600M15 6.200v13.600"/></symbol>
+    <symbol id="i-layers" viewBox="0 0 24 24"><path class="t" d="M12 3.500l8.500 4.500-8.500 4.500L3.500 8z"/><path d="M3.500 12l8.500 4.500 8.500-4.500M3.500 16l8.500 4.500 8.500-4.500"/></symbol>
+    <symbol id="i-wonder" viewBox="0 0 24 24"><path class="t" d="M12 3.500l2.300 4.900 5.200.7-3.800 3.700.9 5.300-4.600-2.500-4.600 2.500.9-5.300-3.800-3.700 5.200-.7z"/><path d="M8 20.500h8"/></symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24"><circle class="t" cx="12" cy="12" r="3.200"/><path d="M12 2.800v2.400M12 18.800v2.400M2.800 12h2.400M18.800 12h2.400M5.500 5.500l1.700 1.700M16.800 16.800l1.700 1.700M5.500 18.500l1.700-1.700M16.800 7.200l1.700-1.700"/><circle cx="12" cy="12" r="6.800"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle class="t" cx="12" cy="12" r="8.500"/><path d="M12 11v5.500M12 7.600v.2"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle class="t" cx="10.800" cy="10.800" r="6.300"/><path d="M15.500 15.500l5 5"/></symbol>
+    <symbol id="i-dice" viewBox="0 0 24 24"><rect class="t" x="4" y="4" width="16" height="16" rx="3.500"/><path d="M8.500 8.500h.1M15.500 8.500h.1M12 12h.1M8.500 15.500h.1M15.500 15.500h.1" stroke-width="2.400"/></symbol>
+    <symbol id="i-save" viewBox="0 0 24 24"><path class="t" d="M6.500 3.500h11a1 1 0 0 1 1 1v16l-6.500-4-6.500 4v-16a1 1 0 0 1 1-1z"/></symbol>
+    <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.700 0l3-3a4 4 0 0 0-5.700-5.700l-1.200 1.200"/><path d="M14 10a4 4 0 0 0-5.700 0l-3 3a4 4 0 0 0 5.700 5.700l1.200-1.200"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path class="t" d="M8 5.500v13l10.500-6.500z"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><rect class="t" x="6.500" y="5.500" width="3.600" height="13" rx="1"/><rect class="t" x="13.900" y="5.500" width="3.600" height="13" rx="1"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.500l4.500 4.500L19 7.500" stroke-width="2.400"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect class="t" x="5.500" y="10.500" width="13" height="9.500" rx="2"/><path d="M8.500 10.500V8a3.500 3.500 0 0 1 7 0v2.500"/></symbol>
+    <symbol id="i-chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5.500v13M5.500 12h13"/></symbol>
+    <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5.500 12h13"/></symbol>
+    <symbol id="i-fly" viewBox="0 0 24 24"><circle class="t" cx="12" cy="12" r="5.500"/><circle cx="12" cy="12" r="1.200"/><path d="M12 2.500v4M12 17.500v4M2.500 12h4M17.500 12h4"/></symbol>
+    <symbol id="i-regrow" viewBox="0 0 24 24"><path d="M19.500 12a7.500 7.500 0 0 1-13.300 4.800M4.500 12a7.500 7.500 0 0 1 13.300-4.800"/><path d="M18.300 3.500v4h-4M5.700 20.500v-4h4"/><path class="t" d="M12 15c-2.300 0-3.300-1.600-3.300-3.600 2.300 0 3.300 1.400 3.300 3.600zM12 13.500c0-2 1-3.500 3.300-3.500 0 2-1 3.500-3.300 3.500z"/></symbol>
+    <symbol id="i-sound" viewBox="0 0 24 24"><path class="t" d="M4 9.500h3.500l4.500-4v13l-4.500-4H4z"/><path d="M15.500 9a4 4 0 0 1 0 6M18 6.500a7.500 7.500 0 0 1 0 11"/></symbol>
+    <symbol id="i-keys" viewBox="0 0 24 24"><rect class="t" x="2.500" y="6" width="19" height="12" rx="2.500"/><path d="M6 10h.1M9.500 10h.1M13 10h.1M16.500 10h.1M7.500 14.200h9" stroke-width="2.200"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path class="t" d="M2.500 12s3.500-6 9.500-6 9.500 6 9.500 6-3.500 6-9.500 6-9.500-6-9.500-6z"/><circle cx="12" cy="12" r="2.600"/></symbol>
+    <!-- data layers and stats -->
+    <symbol id="i-homes" viewBox="0 0 24 24"><path class="t" d="M3.500 11.500l8.500-7 8.500 7v8a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1z"/><path d="M9.500 20.500v-6h5v6"/></symbol>
+    <symbol id="i-height" viewBox="0 0 24 24"><path class="t" d="M9 20.500V5.500l6-2v17z"/><path d="M4 20.500v-8l5-1.500M15 9.500l5 1.500v9.500M2.500 20.500h19M11.500 8v.1M11.500 11.500v.1M11.500 15v.1"/></symbol>
+    <symbol id="i-park" viewBox="0 0 24 24"><path class="t" d="M12 3.500c3.300 0 5.500 2.300 5.500 5.200 0 1.300-.5 2.400-1.300 3.300 1.200.8 1.800 2 1.800 3.300 0 .9-.7 1.700-1.700 1.700H7.700c-1 0-1.700-.8-1.700-1.700 0-1.300.600-2.500 1.800-3.300-.8-.9-1.300-2-1.300-3.300 0-2.900 2.200-5.200 5.500-5.200z"/><path d="M12 21v-9M12 15l2.500-2.300M12 13l-2-1.800"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle class="t" cx="12" cy="12" r="4.200"/><path d="M12 2.500v2.600M12 18.900v2.600M2.500 12h2.600M18.900 12h2.600M5.300 5.300l1.800 1.800M16.900 16.900l1.800 1.800M5.300 18.700l1.800-1.800M16.900 7.100l1.800-1.800"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path class="t" d="M19.500 14.200A7.800 7.800 0 0 1 9.800 4.500a7.800 7.800 0 1 0 9.700 9.700z"/></symbol>
+    <symbol id="i-rec" viewBox="0 0 24 24"><circle class="t" cx="12" cy="10.500" r="6.500"/><path d="M12 4v13M5.500 10.500h13M7.400 5.900l9.200 9.200M16.600 5.900l-9.200 9.200M8.500 21l3.500-10.500L15.500 21M6.500 21h11"/></symbol>
+    <symbol id="i-water" viewBox="0 0 24 24"><path class="t" d="M12 3.500s6 6.200 6 10.500a6 6 0 0 1-12 0c0-4.300 6-10.500 6-10.500z"/><path d="M9.500 14.500a2.700 2.700 0 0 0 2.300 2.600"/></symbol>
+    <symbol id="i-terrain" viewBox="0 0 24 24"><path class="t" d="M2.500 19.500l6.500-11 3.500 5.500 2.500-3.500 6.500 9z"/><path d="M7.300 11.400l1.700 1.300 1.400-1.600"/></symbol>
+    <symbol id="i-people" viewBox="0 0 24 24"><circle class="t" cx="9" cy="8" r="3"/><path class="t" d="M3.500 19.500c0-3.300 2.400-5.500 5.500-5.500s5.500 2.200 5.500 5.500z"/><circle cx="16.500" cy="9" r="2.300"/><path d="M16.500 13.800c2.400 0 4 1.800 4 4.700"/></symbol>
+    <symbol id="i-tree" viewBox="0 0 24 24"><path class="t" d="M12 3.500l5 7h-2.500l4 6h-13l4-6H7z"/><path d="M12 16.500V21"/></symbol>
+    <symbol id="i-robot" viewBox="0 0 24 24"><rect class="t" x="5" y="8" width="14" height="10" rx="3"/><path d="M12 8V4.500M9.500 12.500v1M14.500 12.500v1M3 12v3M21 12v3M9 21h6"/><circle cx="12" cy="3.800" r=".9"/></symbol>
+    <symbol id="i-timber" viewBox="0 0 24 24"><path class="t" d="M3.500 9l8.500-4.500L20.500 9v6.500L12 20l-8.500-4.500z"/><path d="M3.500 9l8.500 4.500L20.500 9M12 13.500V20"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle class="t" cx="12" cy="12" r="8.500"/><path d="M12 7v5l3.300 2"/></symbol>
+    <symbol id="i-up" viewBox="0 0 24 24"><path d="M6 14.500l6-6 6 6" stroke-width="2.600"/></symbol>
+    <symbol id="i-stage" viewBox="0 0 24 24"><path class="t" d="M3.500 4.500h17v5c0 1.500-1.500 2.500-3 2.500-.5 2-2.300 3-5.500 3s-5-1-5.500-3c-1.500 0-3-1-3-2.500z"/><path d="M3.500 4.500V20M20.500 4.500V20M2.500 20h19"/></symbol>
+    <symbol id="i-ski" viewBox="0 0 24 24"><path class="t" d="M2.500 18.500l7-11.500 4 6 2.500-3 5.500 8.500z"/><path d="M6.500 21c3 .8 8 .8 11 0M9.500 7l1.800 2.300L13 8"/></symbol>
+    <symbol id="i-key" viewBox="0 0 24 24"><circle class="t" cx="8" cy="15.500" r="4"/><path d="M11 12.800L19.500 4.500M16 8l2.500 2.500M13.500 10.500l2 2"/></symbol>
+    <symbol id="i-goal" viewBox="0 0 24 24"><path d="M6 21V3.500"/><path class="t" d="M6 4.500c4-2 6 2 12 0v8.500c-6 2-8-2-12 0z"/></symbol>
+    <symbol id="i-tour" viewBox="0 0 24 24"><circle class="t" cx="6" cy="17.500" r="2.500"/><circle class="t" cx="18" cy="6.500" r="2.500"/><path d="M8.500 17.500H14a3 3 0 0 0 0-6h-4a3 3 0 0 1 0-6h5.500"/></symbol>
+    <!-- grand recreation: one glyph per kind (ids match ATTRACTIONS[].glyph) -->
+    <symbol id="g-zoo" viewBox="0 0 24 24"><path class="t" d="M5 20v-7l3-6 2.500 1.500L12 4l1.500 4.500L16 7l3 6v7z"/><path d="M9.500 20v-4h5v4M9 12h.1M15 12h.1" /></symbol>
+    <symbol id="g-coaster" viewBox="0 0 24 24"><path class="t" d="M2.500 19.500c1.500-10 4.500-14 7-14s3.500 5 5.500 9 4 4 6.500 1v4z"/><path d="M6 19.500v-7M10 19.500V6M14 19.500v-6.500M18 19.500v-3"/></symbol>
+    <symbol id="g-glasshouse" viewBox="0 0 24 24"><path class="t" d="M3.500 19.500V13a8.500 8.500 0 0 1 17 0v6.500z"/><path d="M12 4.500v15M7.500 6v13.500M16.500 6v13.500M3.500 13h17M2.500 19.500h19"/></symbol>
+    <symbol id="g-aquarium" viewBox="0 0 24 24"><path class="t" d="M3 12c3-4 7-5.500 11-4 2 .7 3.500 2 4.500 4-1 2-2.500 3.300-4.500 4-4 1.500-8 0-11-4z"/><path d="M18.500 12l3-3.500v7zM14.500 11h.1M8 9.500c1 1.500 1 3.500 0 5"/></symbol>
+    <symbol id="g-wave" viewBox="0 0 24 24"><path class="t" d="M2.500 15c3 0 4-2 5-5 1.200-3.500 4-5 7-4-2 .5-3 2-3 4 0 3 3 5 10 5v4h-19z"/><path d="M2.500 19c2 0 2-1 4-1s2 1 4 1 2-1 4-1 2 1 4 1 2-1 3-1"/></symbol>
+    <symbol id="g-reserve" viewBox="0 0 24 24"><path class="t" d="M8 4l4 6h-2l3.500 5.500h-11L6 10H4z"/><path d="M8 15.500V20M17 9.500l3.500 5h-2l2.500 4h-7l1.500-2.500M17.500 18.500V20M3 20h18"/></symbol>
+    <symbol id="g-stadium" viewBox="0 0 24 24"><ellipse class="t" cx="12" cy="13" rx="9" ry="5.500"/><ellipse cx="12" cy="13" rx="4.500" ry="2.300"/><path d="M3 13V9.500c0-3 4-5 9-5s9 2 9 5V13"/></symbol>
+    <symbol id="g-telescope" viewBox="0 0 24 24"><path class="t" d="M4 19.500v-4a8 8 0 0 1 16 0v4z"/><path d="M12 7.500v12M2.500 19.500h19M15 9l4.500-5M17 3l3.500 3"/><path d="M5.500 4.500h.1M9 2.800h.1" stroke-width="2.200"/></symbol>
+    <symbol id="g-climb" viewBox="0 0 24 24"><path class="t" d="M4 20.500L9 4h4l2 5 3-1.500 2.500 13z"/><path d="M9.500 16l2-3 2 1.500 1.500-3"/><circle cx="15.500" cy="10.300" r="1"/></symbol>
+    <symbol id="g-ski" viewBox="0 0 24 24"><path class="t" d="M2.500 18l7-11.500 4 6 2.500-3 5.500 8.500z"/><path d="M5 21.500c4 .9 10 .9 14 0M8.500 9.500c1.500 2 .5 4 2.500 6s1 3 1 3"/></symbol>
+    <symbol id="g-bath" viewBox="0 0 24 24"><path class="t" d="M3 13h18v2a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5z"/><path d="M8.500 9.500c-1.200-1.300 1.200-2.300 0-3.700M12 9.500c-1.200-1.300 1.200-2.300 0-3.700M15.500 9.500c-1.200-1.300 1.200-2.300 0-3.700"/></symbol>
+    <symbol id="g-stage" viewBox="0 0 24 24"><path class="t" d="M3 19.500a9 9 0 0 1 18 0z"/><path d="M6.500 19.500a5.500 5.500 0 0 1 11 0M12 6V3.500M5 8.500L3.500 7M19 8.500L20.500 7"/><rect x="10" y="17" width="4" height="2.500"/></symbol>
+    <symbol id="g-sculpture" viewBox="0 0 24 24"><path class="t" d="M12 3.500l4.500 4-2 6h-5l-2-6z"/><path d="M9.500 13.500L8 17h8l-1.500-3.500M6 20.500h12M8 17v3.500M16 17v3.500"/></symbol>
+    <symbol id="g-loop" viewBox="0 0 24 24"><path class="t" d="M12 4.500c5 0 8.500 3 8.500 7.500s-3.500 7.500-8.500 7.500S3.500 16.500 3.500 12 7 4.500 12 4.500z"/><ellipse cx="12" cy="12" rx="4.500" ry="3.500"/><path d="M12 2.500v2M12 19.500v2"/></symbol>
+    <symbol id="i-protect" viewBox="0 0 24 24"><path class="t" d="M12 3l7.500 2.500v6c0 4.500-3 7.800-7.500 9.500-4.500-1.700-7.500-5-7.500-9.500v-6z"/><path d="M12 16.500v-5M12 13.500c-2 0-3-1.200-3-3 2 0 3 1 3 3zM12 12c0-1.800 1-3 3-3 0 1.800-1 3-3 3z"/></symbol>
+    <symbol id="i-bounds" viewBox="0 0 24 24"><path class="t" d="M5 7.500L13 4l6.500 5-2 9.500L7 20z" stroke-dasharray="3 2.600"/><circle cx="5" cy="7.500" r="1.600" fill="currentColor"/><circle cx="13" cy="4" r="1.600" fill="currentColor"/><circle cx="19.500" cy="9" r="1.600" fill="currentColor"/><circle cx="17.500" cy="18.500" r="1.600" fill="currentColor"/><circle cx="7" cy="20" r="1.600" fill="currentColor"/></symbol>
+    <symbol id="i-climate" viewBox="0 0 24 24"><circle class="t" cx="8.500" cy="8.500" r="3.500"/><path d="M8.500 2.500v1.300M2.500 8.500h1.300M4.300 4.300l.9.900M12.700 4.300l-.9.900"/><path class="t" d="M9 19.500h8.500a3.500 3.500 0 0 0 .4-7 5 5 0 0 0-9.400 1.300A3 3 0 0 0 9 19.500z"/></symbol>
+    <symbol id="i-undo" viewBox="0 0 24 24"><path d="M8 5L3.500 9.500 8 14"/><path d="M3.500 9.500H14a6 6 0 0 1 0 12h-3"/></symbol>
+    <symbol id="i-redo" viewBox="0 0 24 24"><path d="M16 5l4.500 4.500L16 14"/><path d="M20.500 9.500H10a6 6 0 0 0 0 12h3"/></symbol>
+    <symbol id="i-erase" viewBox="0 0 24 24"><path class="t" d="M4 15.500l9-9.500 7 6.500-7 7.500H8z"/><path d="M9.500 10l7 6.500M4 20h16"/></symbol>
+    <symbol id="i-lasso" viewBox="0 0 24 24"><path class="t" d="M12 4c5 0 8.500 2.500 8.500 6S17 16 12 16s-8.500-2.500-8.500-6S7 4 12 4z" stroke-dasharray="3 2.600"/><path d="M7.500 15c-1.500 1-1.500 3 0 3.500s2.500 1 1.500 3"/></symbol>
+    <symbol id="i-corners" viewBox="0 0 24 24"><path d="M5 18L8 6l10 2-2 11z"/><rect class="t" x="3.200" y="16.200" width="3.600" height="3.600"/><rect class="t" x="6.200" y="4.200" width="3.600" height="3.600"/><rect class="t" x="16.200" y="6.200" width="3.600" height="3.600"/><rect class="t" x="14.200" y="17.200" width="3.600" height="3.600"/></symbol>
+    <symbol id="i-share" viewBox="0 0 24 24"><path d="M12 15V3.500M7.500 7.500L12 3l4.500 4.500"/><path class="t" d="M5 11.500v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect class="t" x="8.500" y="8.500" width="11" height="12" rx="2"/><path d="M15.500 5.500v-1a1 1 0 0 0-1-1h-9a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h1"/></symbol>
+    <symbol id="i-magnet" viewBox="0 0 24 24"><path class="t" d="M5 4h4.500v8a2.500 2.500 0 0 0 5 0V4H19v8a7 7 0 0 1-14 0z"/><path d="M5 8h4.500M14.500 8H19"/></symbol>
+    <!-- Wren, the guide: a small bird in profile -->
+    <symbol id="i-wren" viewBox="0 0 32 32"><path class="t" d="M6 19c0-6 4.500-10.500 10.500-10.500 3.200 0 5.500 1.800 6.500 4l4.500 1-4 2c-.3 5.500-4.200 9-9.500 9-4.700 0-8-2.200-8-5.500z"/><path d="M6 19c-1.500 1-3 3.500-3 6 2.500-.5 4.500-1.500 5.800-3"/><path d="M11 17.500c2 2.500 5.500 3 8 1.500"/><circle cx="19.500" cy="13" r=".9" fill="currentColor"/><path d="M14 24.500v3M17.500 24.300v3.200"/></symbol>
+  </defs>
+</svg>
+
+<a class="skip" href="#dock">Skip to tools</a>
+
+<!-- ============================================================ the stand-in map -->
+<main id="world" class="world" tabindex="0" aria-label="The map. Arrow keys or W A S D move, plus and minus zoom, Enter acts with the current tool." aria-describedby="citySummary">
+  <div id="stage" class="stage">
+    <canvas id="map" width="1920" height="1200"></canvas>
+    <svg id="draw" class="draw" viewBox="0 0 1920 1200" preserveAspectRatio="none" aria-hidden="true"></svg>
+    <div id="marks" class="marks"></div>
+  </div>
+  <div id="vignette" class="vignette" aria-hidden="true"></div>
+  <div id="cursorTip" class="cursor-tip" hidden></div>
+</main>
+<p id="citySummary" class="sr-only" aria-live="polite"></p>
+
+<!-- ============================================================ HUD -->
+<div id="hud" class="hud">
+
+  <!-- top left: name plate and the things that are not play -->
+  <header class="plate">
+    <span class="plate__mark" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M7 26V15h4.500v11M13.500 26V7H19v19M21 26V12h4.500v14" fill="currentColor"/><path d="M5 26h22" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M16.200 7c0-2.500 1.500-4 4.300-4 0 2.600-1.600 4-4.300 4z" class="plate__leaf"/></svg></span>
+    <h1 class="plate__name">Everyone Fits</h1>
+    <nav class="plate__nav" aria-label="Game menu">
+      <button class="chipbtn chipbtn--label" id="atlasBtn" type="button" aria-haspopup="dialog" data-key="A"><svg class="ic"><use href="#i-atlas"/></svg><span>Atlas</span><kbd>A</kbd></button>
+      <button class="chipbtn chipbtn--label" id="wondersBtn" type="button" aria-haspopup="dialog"><svg class="ic"><use href="#i-wonder"/></svg><span>Wonders</span><kbd>R</kbd></button>
+      <button class="chipbtn" id="saveBtn" type="button" aria-label="Save this city" data-tip="Save (Ctrl S)"><svg class="ic"><use href="#i-save"/></svg></button>
+      <button class="chipbtn" id="helpBtn" type="button" aria-label="Keys and controls" aria-haspopup="dialog" data-tip="Keys (?)"><svg class="ic"><use href="#i-keys"/></svg></button>
+      <button class="chipbtn" id="gearBtn" type="button" aria-label="Settings and About the numbers" aria-haspopup="dialog" data-tip="Settings"><svg class="ic"><use href="#i-gear"/></svg></button>
+    </nav>
+  </header>
+
+  <!-- top centre: the population pool -->
+  <section class="pool" id="pool" aria-labelledby="poolTitle">
+    <div class="pool__head">
+      <button class="pool__total stat" id="poolTotal" type="button" data-stat="people" aria-label="341.8 million people to house. Where this number comes from.">
+        <svg class="ic"><use href="#i-people"/></svg>
+        <b id="poolTitle" class="num">341.8M</b><span>people to house</span>
+      </button>
+      <p class="pool__rest" id="poolRest"></p>
+    </div>
+    <div class="pool__bar" id="poolBar"></div>
+    <div class="pool__ticks" aria-hidden="true"><i></i><i></i><i></i></div>
+  </section>
+
+  <!-- what everyone gets: always on screen, one click from the whole pitch -->
+  <button class="gets" id="getsBtn" type="button" aria-haspopup="dialog">
+    <svg class="ic"><use href="#i-key"/></svg><span>Every household gets <b class="num" data-fig="home">4,500</b> sq ft of home<span class="gets__more"> and <b class="num" data-fig="shared">2,000</b> shared</span></span><svg class="ic gets__chev"><use href="#i-chev"/></svg>
+  </button>
+
+  <!-- top right: build clock and the sun -->
+  <div class="sky">
+    <section class="clock" id="clock" aria-label="Build clock">
+      <div class="clock__row">
+        <button class="roundbtn" id="playBtn" type="button" aria-label="Pause the build" aria-pressed="false"><svg class="ic"><use id="playIcon" href="#i-pause"/></svg></button>
+        <div class="clock__year"><span>Year</span><b class="num" id="yearNum">30</b><span class="clock__of">of <span id="yearMax">30</span></span></div>
+        <div class="speed" role="radiogroup" aria-label="Build speed">
+          <button type="button" role="radio" aria-checked="true" data-speed="1">1×</button>
+          <button type="button" role="radio" aria-checked="false" data-speed="2">2×</button>
+          <button type="button" role="radio" aria-checked="false" data-speed="4">4×</button>
+        </div>
+      </div>
+      <input class="clock__scrub" id="yearScrub" type="range" min="0" max="1000" value="1000" aria-label="Scrub the build through its years">
+      <div class="clock__meters">
+        <button class="meter stat" type="button" data-stat="robots"><svg class="ic"><use href="#i-robot"/></svg><b class="num" id="robotNum">0</b><span>builders</span></button>
+        <button class="meter stat" type="button" data-stat="materials"><svg class="ic"><use href="#i-timber"/></svg><b class="num" id="matNum">0%</b><span>materials placed</span></button>
+      </div>
+    </section>
+
+    <section class="sundial" aria-label="Time of day">
+      <div class="sundial__dial" id="sunDial" role="slider" tabindex="0" aria-label="Time of day" aria-valuemin="0" aria-valuemax="24" aria-valuenow="14" aria-valuetext="2:00 pm, day">
+        <svg viewBox="0 0 100 100" aria-hidden="true">
+          <defs>
+            <linearGradient id="gDay" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8fd0ea"/><stop offset="1" stop-color="#f6e7b4"/></linearGradient>
+            <linearGradient id="gNight" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2a3560"/><stop offset="1" stop-color="#0e1630"/></linearGradient>
+            <clipPath id="cTop"><rect x="0" y="0" width="100" height="50"/></clipPath>
+            <clipPath id="cBot"><rect x="0" y="50" width="100" height="50"/></clipPath>
+          </defs>
+          <circle cx="50" cy="50" r="47" class="sundial__rim"/>
+          <circle cx="50" cy="50" r="40" fill="url(#gDay)" clip-path="url(#cTop)"/>
+          <circle cx="50" cy="50" r="40" fill="url(#gNight)" clip-path="url(#cBot)"/>
+          <g class="sundial__stars"><circle cx="34" cy="68" r="1.100"/><circle cx="52" cy="80" r="1.300"/><circle cx="66" cy="66" r="1"/><circle cx="44" cy="60" r=".8"/><circle cx="62" cy="76" r=".8"/></g>
+          <path d="M10 50h80" class="sundial__horizon"/>
+          <path d="M22 50l9-9 6 5 8-11 9 9 7-6 17 12z" class="sundial__hills"/>
+          <g class="sundial__ticks" id="sunTicks"></g>
+          <g id="sunOrb"><circle r="9.500" class="sundial__halo"/><circle r="6.200" class="sundial__orb"/></g>
+        </svg>
+      </div>
+      <button class="sundial__flip" id="sunFlip" type="button" aria-pressed="false">
+        <svg class="ic"><use id="sunFlipIcon" href="#i-moon"/></svg><span id="sunFlipText">2:00 pm</span><kbd>N</kbd>
+      </button>
+    </section>
+  </div>
+
+  <!-- left: one card per city -->
+  <section class="cities" id="cities" aria-label="Your cities"></section>
+
+  <!-- right: data layers -->
+  <section class="layers" aria-label="Data layers">
+    <div class="layers__rail" id="layerRail" role="radiogroup" aria-label="Show on the map"></div>
+    <div class="legend panel" id="legend" hidden></div>
+  </section>
+
+  <!-- bottom left: minimap and zoom ladder -->
+  <section class="mini panel" aria-label="Minimap and zoom">
+    <canvas id="miniMap" width="336" height="210" aria-hidden="true"></canvas>
+    <div class="mini__view" id="miniView" aria-hidden="true"></div>
+    <div class="ladder" role="radiogroup" aria-label="Zoom">
+      <button type="button" role="radio" data-stop="orbit" aria-checked="true"><span>Region</span></button>
+      <button type="button" role="radio" data-stop="district" aria-checked="false"><span>District</span></button>
+      <button type="button" role="radio" data-stop="street" aria-checked="false"><span>Street</span></button>
+    </div>
+  </section>
+
+  <!-- bottom right: goals -->
+  <section class="goals panel" id="goals" data-open="false" aria-labelledby="goalsTitle">
+    <button class="goals__head" id="goalsToggle" type="button" aria-expanded="false" aria-controls="goalsList">
+      <span class="seal" aria-hidden="true"><svg class="ic"><use href="#i-goal"/></svg></span>
+      <span class="goals__title"><b id="goalsTitle">Goals</b><span id="goalsNext"></span></span>
+      <span class="goals__count num" id="goalsCount"></span>
+      <kbd>G</kbd>
+    </button>
+    <ol class="goals__list" id="goalsList" hidden></ol>
+  </section>
+
+  <!-- bottom centre: the guide's line, the current tool's tray, the dock -->
+  <div class="bench">
+    <div class="wren" id="wren" role="status" aria-live="polite">
+      <span class="wren__face" aria-hidden="true"><svg class="ic"><use href="#i-wren"/></svg></span>
+      <p id="wrenLine"></p>
+      <button class="wren__next" id="wrenNext" type="button" aria-label="Dismiss the guide's line"><svg class="ic"><use href="#i-close"/></svg></button>
+    </div>
+    <section class="tray panel" id="tray" aria-live="off"></section>
+    <nav class="dock" id="dock" aria-label="Tools">
+      <div class="dock__tools" role="radiogroup" aria-label="Tool" id="dockTools"></div>
+    </nav>
+  </div>
+
+  <!-- phone only: the thumb column -->
+  <div class="thumbs">
+    <button class="roundbtn roundbtn--big" id="thumbLayers" type="button" aria-label="Data layers"><svg class="ic"><use href="#i-layers"/></svg></button>
+    <button class="roundbtn roundbtn--big" id="thumbWonders" type="button" aria-label="Wonders: grand recreation"><svg class="ic"><use href="#i-wonder"/></svg></button>
+    <button class="roundbtn roundbtn--big" id="thumbGoals" type="button" aria-label="Goals"><svg class="ic"><use href="#i-goal"/></svg></button>
+  </div>
+</div>
+
+<!-- building / place card (anchored to the map) -->
+<aside class="bcard panel" id="bcard" hidden aria-live="polite"></aside>
+
+<!-- "where this number comes from" -->
+<div class="source panel" id="source" role="dialog" aria-labelledby="sourceTitle" hidden></div>
+
+<!-- toast for a goal reached -->
+<div class="stamp" id="stamp" role="status" hidden></div>
+
+<!-- postcard and share -->
+<div class="photo" id="photo" hidden>
+  <div class="photo__frame" id="photoFrame" data-shape="wide">
+    <i class="crop crop--tl"></i><i class="crop crop--tr"></i><i class="crop crop--bl"></i><i class="crop crop--br"></i>
+    <div class="photo__brand">Everyone Fits</div>
+    <div class="photo__caption" id="photoCaption"></div>
+  </div>
+  <div class="share panel" id="shareText">
+    <p id="shareCopy"></p>
+    <div class="share__row"><span class="num" id="shareCount"></span><button class="btn btn--quiet" id="shareNext" type="button">Another line</button><button class="btn" id="shareCopyBtn" type="button"><svg class="ic"><use href="#i-copy"/></svg>Copy text</button></div>
+  </div>
+  <div class="photo__bar panel" role="toolbar" aria-label="Postcard">
+    <div class="seg" role="radiogroup" aria-label="Size" id="photoShape">
+      <button type="button" role="radio" aria-checked="true" data-shape="wide">Wide <small>1200 × 675</small></button>
+      <button type="button" role="radio" aria-checked="false" data-shape="tall">Tall <small>1080 × 1350</small></button>
+    </div>
+    <button class="btn btn--quiet" id="photoGolden" type="button"><svg class="ic"><use href="#i-sun"/></svg>Golden hour</button>
+    <button class="btn btn--primary" id="photoSave" type="button"><svg class="ic"><use href="#i-photo"/></svg>Save image</button>
+    <button class="btn" id="photoLink" type="button"><svg class="ic"><use href="#i-link"/></svg>Copy link</button>
+    <button class="btn btn--quiet" id="photoExit" type="button">Done <kbd>Esc</kbd></button>
+  </div>
+</div>
+
+<!-- opening title card -->
+<div class="veil veil--title" id="title" hidden>
+  <div class="titlecard" role="dialog" aria-modal="true" aria-labelledby="titleHead">
+    <p class="titlecard__kicker"><svg class="ic"><use href="#i-key"/></svg>For every household in America</p>
+    <h2 id="titleHead" data-copy="headline">A 4,500 sq ft home for every household.</h2>
+    <p class="titlecard__sub" data-copy="sub">All 341.8 million of us fit in a garden city about the size of Connecticut. Pick a coast and watch it grow.</p>
+    <div class="titlecard__figs">
+      <div><b class="num" data-fig="home">4,500</b><span>sq ft of home for every household</span></div>
+      <div><b class="num" data-fig="shared">2,000</b><span>sq ft more of shared rooms downstairs</span></div>
+      <div><b class="num" data-fig="walk">200 m</b><span>or less to a park, for most homes</span></div>
+    </div>
+    <div class="titlecard__acts">
+      <button class="btn btn--primary btn--big" id="titlePlay" type="button"><svg class="ic"><use href="#i-found"/></svg>Drop a pin</button>
+      <button class="btn btn--big" id="titleAtlas" type="button"><svg class="ic"><use href="#i-atlas"/></svg>Pick a place</button>
+      <button class="btn btn--quiet btn--big" id="titleGets" type="button">What everyone gets</button>
+    </div>
+  </div>
+</div>
+
+<!-- what everyone gets -->
+<div class="veil" id="gets" hidden>
+  <div class="getsheet panel" role="dialog" aria-modal="true" aria-labelledby="getsTitle">
+    <header class="atlas__head">
+      <div><h2 id="getsTitle">What everyone gets</h2><p data-copy="gets-sub">Start with the home. The offer is the same for every household.</p></div>
+      <button class="roundbtn" data-close type="button" aria-label="Close"><svg class="ic"><use href="#i-close"/></svg></button>
+    </header>
+    <div class="getsgrid" id="getsGrid"></div>
+    <footer class="getsfoot">
+      <button class="btn btn--primary" id="getsShare" type="button"><svg class="ic"><use href="#i-share"/></svg>Share this</button>
+      <a class="btn btn--quiet" href="../index.html#about">How we know</a>
+      <a class="btn btn--quiet" href="../homes.html">Open House</a>
+    </footer>
+  </div>
+</div>
+
+<!-- Atlas -->
+<div class="veil" id="atlas" hidden>
+  <div class="atlas panel" role="dialog" aria-modal="true" aria-labelledby="atlasTitle">
+    <header class="atlas__head">
+      <div>
+        <h2 id="atlasTitle">Atlas</h2>
+        <p>Pick a place and a way of sharing it out. Everything can be changed once you are in.</p>
+      </div>
+      <button class="roundbtn" id="atlasClose" type="button" aria-label="Close the Atlas"><svg class="ic"><use href="#i-close"/></svg></button>
+    </header>
+    <div class="atlas__tools">
+      <label class="search"><svg class="ic"><use href="#i-search"/></svg><span class="sr-only">Search places</span><input id="atlasSearch" type="search" placeholder="Search a place, a coast, a mountain" autocomplete="off"></label>
+      <div class="seg" role="radiogroup" aria-label="Show" id="atlasFilter">
+        <button type="button" role="radio" aria-checked="true" data-f="all">All</button>
+        <button type="button" role="radio" aria-checked="false" data-f="one">One city</button>
+        <button type="button" role="radio" aria-checked="false" data-f="split">Shared out</button>
+        <button type="button" role="radio" aria-checked="false" data-f="world">Beyond the US</button>
+        <button type="button" role="radio" aria-checked="false" data-f="mine">My cities</button>
+      </div>
+      <button class="btn btn--brass" id="atlasDice" type="button"><svg class="ic"><use href="#i-dice"/></svg>Surprise me</button>
+    </div>
+    <div class="atlas__grid" id="atlasGrid"></div>
+    <p class="atlas__empty" id="atlasEmpty" hidden></p>
+  </div>
+</div>
+
+<!-- Wonders: the atlas of grand recreation, with one showcase per kind -->
+<div class="veil" id="wondersAtlas" hidden>
+  <div class="watlas panel" role="dialog" aria-modal="true" aria-labelledby="watlasTitle">
+    <header class="atlas__head">
+      <div>
+        <h2 id="watlasTitle">Wonders</h2>
+        <p id="watlasSub"></p>
+      </div>
+      <div class="watlas__headtools">
+        <button class="btn btn--brass" id="grandTour" type="button"><svg class="ic"><use href="#i-tour"/></svg>Grand tour</button>
+        <button class="roundbtn" data-close type="button" aria-label="Close Wonders"><svg class="ic"><use href="#i-close"/></svg></button>
+      </div>
+    </header>
+    <div class="watlas__body">
+      <ul class="watlas__list" id="watlasList" role="listbox" aria-label="Kinds of grand recreation"></ul>
+      <article class="showcase" id="showcase" aria-live="polite"></article>
+    </div>
+  </div>
+</div>
+
+<!-- keys -->
+<div class="veil" id="keys" hidden>
+  <div class="sheet panel" role="dialog" aria-modal="true" aria-labelledby="keysTitle">
+    <header class="sheet__head"><h2 id="keysTitle">Keys</h2><button class="roundbtn" data-close type="button" aria-label="Close"><svg class="ic"><use href="#i-close"/></svg></button></header>
+    <div class="keys" id="keysBody"></div>
+  </div>
+</div>
+
+<!-- settings -->
+<div class="veil" id="settings" hidden>
+  <div class="sheet panel" role="dialog" aria-modal="true" aria-labelledby="setTitle">
+    <header class="sheet__head"><h2 id="setTitle">Settings</h2><button class="roundbtn" data-close type="button" aria-label="Close"><svg class="ic"><use href="#i-close"/></svg></button></header>
+    <div class="settings">
+      <label class="switch"><input type="checkbox" id="setSound"><span></span>Sound <small>Off until you turn it on. Soft clicks, a chime for a goal, wind at region zoom.</small></label>
+      <label class="switch"><input type="checkbox" id="setMotion"><span></span>Less motion <small>Cuts, not flights. Growth appears in four steps.</small></label>
+      <label class="switch"><input type="checkbox" id="setPattern"><span></span>Colour-blind palette <small>Data layers switch to one blue-to-yellow ramp with stepped classes.</small></label>
+      <label class="switch"><input type="checkbox" id="setGuide" checked><span></span>Wren's lines <small>One line at a time, at the bottom of the screen.</small></label>
+      <label class="switch"><input type="checkbox" id="setEdge"><span></span>Edge pan <small>Move the map by pushing the pointer against the screen edge.</small></label>
+      <div class="settings__links">
+        <a class="btn" href="../index.html#about">About the numbers</a>
+        <a class="btn btn--quiet" href="../homes.html">Open House</a>
+        <button class="btn btn--quiet" id="replayIntro" type="button">Replay the first minute</button>
+      </div>
+      <p class="fine">This page is a design mock. The map is a recording of one city on made-up land, so nothing is being grown live: the dials and the build clock replay it.</p>
+    </div>
+  </div>
+</div>
+
+<script src="backdrops/scene.js"></script>
+<script src="hud-mock.js"></script>
+</body>
+</html>
