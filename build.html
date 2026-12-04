@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>The Build: what it takes to build a home for everyone</title>
+  <meta name="description" content="The materials, the power, the work and the robots it would take to build a generous home for every US household, from one family's pile of concrete up to the whole country, with every number computed from sourced data.">
+  <meta name="theme-color" content="#f4efe3" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#121815" media="(prefers-color-scheme: dark)">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23f4efe3'/%3E%3Cpath d='M16 5l10 5.5v11L16 27 6 21.500v-11z M6 10.500l10 5.500 10-5.500 M16 16v11' fill='none' stroke='%232f6f4f' stroke-width='2.200' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <script>
+    // Apply a saved theme before first paint. Without one, the page follows the system setting.
+    try { var t = localStorage.getItem('build-theme'); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; } catch (e) {}
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400..700;1,9..144,400..600&family=Inter+Tight:wght@400;500;600;700&display=swap">
+  <link rel="stylesheet" href="src/build/build.css">
+  <script type="module" src="src/build/app.js"></script>
+</head>
+<body data-status="loading">
+  <a class="skip-link" href="#main">Skip to the build</a>
+  <header class="hud" id="hud">
+    <div class="hud__row">
+      <nav class="hud__links" aria-label="Other pages">
+        <a href="index.html"><span aria-hidden="true">&larr;</span> City sim</a>
+        <a href="homes.html">The homes</a>
+      </nav>
+      <p class="hud__title">The Build</p>
+      <div class="seg" id="scaleSeg" role="radiogroup" aria-label="Scale"></div>
+      <div class="stepper" role="group" aria-label="Build duration">
+        <span class="stepper__l">Build in</span>
+        <button type="button" id="yearsDown" aria-label="Shorter build">&minus;</button>
+        <output id="yearsOut" aria-live="polite"></output>
+        <button type="button" id="yearsUp" aria-label="Longer build">+</button>
+      </div>
+      <button id="themeBtn" class="hud__btn" type="button">Theme</button>
+    </div>
+    <div class="res" id="resStrip" aria-label="Totals at this scale"></div>
+  </header>
+
+  <main id="main">
+    <p class="loading">Counting the concrete&hellip;</p>
+    <noscript><p class="loading">This page computes every figure in the browser and needs JavaScript.</p></noscript>
+  </main>
+
+  <nav class="dock" id="dock" aria-label="Sections"></nav>
+
+  <footer class="foot">
+    <p>Computed in your browser from <code>src/data/materials.js</code> and <code>src/data/robots.js</code>. Nothing here is a forecast: it is arithmetic on stated inputs.</p>
+    <p><a href="index.html">Back to the city sim</a> &middot; <a href="homes.html">The reference homes</a></p>
+  </footer>
+  <div id="tip" class="tip" role="tooltip" hidden></div>
+  <div id="pop" class="pop" role="dialog" aria-label="How we know" hidden></div>
+</body>
+</html>
