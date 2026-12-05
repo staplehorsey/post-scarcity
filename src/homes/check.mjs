@@ -1,17 +1,39 @@
 #!/usr/bin/env node
 // Validate a building and print the report. Usage: node src/homes/check.mjs [id|path] [--svg]
 // With --svg, also writes standalone SVG drawings to tests/out/<id>-*.svg (open them in a browser).
+// With --set, compares the registered buildings instead: the long-tail venues repeated across neighbours and a similarity score per pair
+// (shared venue ids / the smaller building's list), warned above 50% (abundance.js, similarity()). The sample is left out (--with-sample
+// puts it in). Exit 0 unless a building is broken.
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join, resolve } from 'node:path';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { validateBuilding } from './validate.js';
 import { programmeReport, programmeText } from './programme.js';
 import { tierText } from './tiers.js';
+import { similarity, similarityText } from './abundance.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
 const svg = args.includes('--svg');
 const which = args.find((a) => !a.startsWith('--'));
+if (args.includes('--set')) {
+  const { buildings, broken } = await import('./buildings/index.js');
+  const entries = [];
+  // the sample is the schema's worked example, not a neighbour: left out unless --with-sample
+  for (const b of buildings.filter((q) => q.id !== 'sample' || args.includes('--with-sample'))) {
+    let r;
+    try { r = validateBuilding(b); } catch (err) { console.log(`  BROKEN  ${b.id}: the validator threw: ${err.message}`); continue; }
+    entries.push({ id: b.id, venues: (r.tiers?.abundance || []).map((a) => a.id) });
+  }
+  for (const q of broken) console.log(`  BROKEN  ${q.id}: ${q.error}`);
+  for (const e of entries) console.log(`  ${e.id.padEnd(10)} ${String(new Set(e.venues).size).padStart(3)} long-tail venue kinds`);
+  const sim = similarity(entries);
+  console.log(similarityText(sim));
+  const warns = sim.pairs.filter((p) => p.warn);
+  for (const p of warns) console.log(`  warn   [venue-similarity] ${p.a} / ${p.b}: ${Math.round(p.score * 100)}% of the smaller list is shared (${p.shared.length} venues); neighbours should not repeat`);
+  console.log(`  ${warns.length} warning(s)`);
+  process.exit(broken.length ? 1 : 0);
+}
 let list, brokenCount = 0;
 if (which && /[\/.]/.test(which)) list = [(await import(pathToFileURL(resolve(which)).href)).default];
 else {

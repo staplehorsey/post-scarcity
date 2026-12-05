@@ -191,6 +191,15 @@ const CSS = `
 .pgx__ghost{width:min(320px,70vw);height:auto;margin:0 auto;display:block;color:var(--dim)}
 @keyframes pgx-spin{to{transform:rotate(360deg)}}
 .pgx .busy{opacity:.45;transition:opacity .15s}
+.pgx__venues{margin-top:14px}
+.pgx__vnote{margin:0;padding:10px 14px 0;font-size:13px;color:var(--muted);max-width:110ch}
+.pgx__vlist{list-style:none;margin:0;padding:10px 14px 14px;display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:6px}
+.pgx__vlist button{font:inherit;width:100%;text-align:left;display:grid;grid-template-columns:auto 1fr;gap:0 10px;align-items:baseline;padding:6px 10px;border:1px solid var(--line-strong);border-left:5px solid #c98b63;border-radius:6px;background:var(--surface);color:var(--text);cursor:pointer;min-height:44px}
+.pgx__vlist button[data-basis="demand"]{border-left-color:#bf5b3a}
+.pgx__vlist button[aria-current="true"]{border-color:var(--accent);background:var(--accent-soft)}
+.pgx__vlist .lv{grid-row:span 2;font-variant-numeric:tabular-nums;font-size:12px;color:var(--muted);min-width:4.5em}
+.pgx__vlist .nm{font-weight:600;color:var(--heading);font-size:13.5px}
+.pgx__vlist .hd{font-size:12.5px;color:var(--muted)}
 .pgx :focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 @media (max-width:1100px){.pgx__head{grid-template-columns:auto minmax(0,1fr) auto}.pgx__stats{grid-column:1/-1;order:3}.pgx__share{grid-column:3;grid-row:1}}
 @media (max-width:900px){.pgx__grid{grid-template-columns:minmax(0,1fr)}}
@@ -291,6 +300,11 @@ export function openLook({ rec, card, initial = {}, onChange = () => {}, onClose
             <p class="pgx__hint">${esc(label('look.walkHint'))}</p>
           </figure>
         </div>
+        <section class="pgx__card pgx__venues" aria-labelledby="pgxHVen" data-part="venuesCard" hidden>
+          <div class="pgx__cardhead"><h3 id="pgxHVen">What the shared floors hold</h3></div>
+          <p class="pgx__vnote" data-part="venuesNote"></p>
+          <ul class="pgx__vlist" data-part="venues"></ul>
+        </section>
       </div>
     </div>`;
   document.body.appendChild(el);
@@ -320,7 +334,7 @@ export function openLook({ rec, card, initial = {}, onChange = () => {}, onClose
     if (S.level == null || !lv.some((l) => l.level === S.level)) { const L = Array.isArray(homeFloor.levels) ? homeFloor.levels : [homeFloor.levels, homeFloor.levels]; S.level = Math.round((L[0] + L[1]) / 2); }
     const rail = part('rail');
     rail.classList.toggle('is-tall', lv.length > 28);
-    rail.innerHTML = lv.slice().reverse().map((l) => `<li><button type="button" data-level="${l.level}" data-kind="${kindOf(l.floor)}" aria-current="${l.level === S.level}" title="${esc(label('look.level', { level: l.level, top: lv[lv.length - 1].level, name: l.floor.name }))}">${l.level} ${esc(label(`look.kind.${kindOf(l.floor)}`))}</button></li>`).join('');
+    rail.innerHTML = lv.slice().reverse().map((l) => `<li><button type="button" data-level="${l.level}" data-kind="${kindOf(l.floor)}" aria-current="${l.level === S.level}" title="${esc(label('look.level', { level: l.level, top: lv[lv.length - 1].level, name: l.floor.name }))}">${l.level} ${esc(['home', 'roof'].includes(kindOf(l.floor)) ? label(`look.kind.${kindOf(l.floor)}`) : l.floor.name.replace(/^Ground floor: (.)/, (_, c) => c.toUpperCase()))}</button></li>`).join('');
     const scrub = part('scrub'); scrub.max = lv[lv.length - 1].level; scrub.value = S.level;
     const kinds = ['ground', 'club', 'home', 'roof'].filter((k) => lv.some((l) => kindOf(l.floor) === k));
     part('kinds').innerHTML = kinds.map((k) => `<button type="button" class="btn btn--ghost" data-kind="${k}" aria-pressed="false">${esc(label(`look.kind.${k}`))}</button>`).join('');
@@ -328,8 +342,19 @@ export function openLook({ rec, card, initial = {}, onChange = () => {}, onClose
     const ids = homeFloor.units.map((p) => p.unit);
     if (!S.home || !ids.includes(S.home)) S.home = ids[0];
     part('homes').innerHTML = ids.map((id, i) => { const c = (r.classes || []).find((x) => x.id === id) || {}; return `<button type="button" class="pgx__chip ${c.cls || ''}" data-home="${id}" aria-pressed="${id === S.home}"><i></i>${esc(label('look.homeChip', { n: i + 1, who: hhLabel(c.hh) }))}</button>`; }).join('');
+    drawVenues();
     goLevel(S.level, true);
     drawHome();
+  }
+  /** The building's venues, each with what it holds; a click goes to its floor. */
+  function drawVenues() {
+    const list = (S.result.plan && S.result.plan.venues) || (S.result.meta && S.result.meta.venues) || [];
+    const card = part('venuesCard');
+    card.hidden = !list.length;
+    if (!list.length) return;
+    const nAb = list.filter((v) => v.basis === 'abundance').length, nDe = list.length - nAb;
+    part('venuesNote').textContent = `${nDe} neighbourhood venue${nDe === 1 ? '' : 's'} from the city model and ${nAb} long-tail venue${nAb === 1 ? '' : 's'} built because the city can: supply beyond measured demand, so no catchment and no use is claimed for them. Choose one to go to its floor.`;
+    part('venues').innerHTML = list.map((v) => `<li><button type="button" data-level="${v.level}" data-basis="${esc(v.basis)}" title="${esc(`${v.full || v.name}: ${v.holds}. ${v.family}`)}"><span class="lv">${v.level === 0 ? 'Ground' : `Level ${v.level}`}</span><span class="nm">${esc(v.name)}</span><span class="hd">${esc(v.holds)}</span></button></li>`).join('');
   }
   function goLevel(n, quiet = false) {
     const lv = levelsOf(b());
@@ -338,6 +363,7 @@ export function openLook({ rec, card, initial = {}, onChange = () => {}, onClose
     if (!hit) return;
     S.level = hit.level; S.floor = hit.floor.id;
     for (const bt of part('rail').querySelectorAll('button')) bt.setAttribute('aria-current', String(Number(bt.dataset.level) === S.level));
+    for (const bt of part('venues').querySelectorAll('button')) bt.setAttribute('aria-current', String(Number(bt.dataset.level) === S.level));
     const rail = part('rail'), cur = rail.querySelector('[aria-current="true"]');
     if (cur) { const li = cur.parentElement; if (li.offsetTop < rail.scrollTop || li.offsetTop + li.offsetHeight > rail.scrollTop + rail.clientHeight) rail.scrollTop = li.offsetTop - rail.clientHeight / 2; }
     part('scrub').value = S.level;
@@ -411,7 +437,8 @@ export function openLook({ rec, card, initial = {}, onChange = () => {}, onClose
     else if (act === 'turn') { S.turn = (S.turn + 1) % 4; drawCutaway(); }
     else if (act === 'jump') startWalk();
     else if (act === 'doll' || act === 'walk') { if (!S.jumped) { S.mode = act; startWalk(); } else setMode(act); if (act === 'walk') part('walk').querySelector('canvas')?.focus(); }
-    const lvBt = e.target.closest('[data-level]'); if (lvBt) { goLevel(Number(lvBt.dataset.level)); return; }
+    const lvBt = e.target.closest('[data-level]');
+    if (lvBt) { goLevel(Number(lvBt.dataset.level)); if (lvBt.closest('[data-part="venues"]')) part('floor').closest('.pgx__card').scrollIntoView({ block: 'nearest', behavior: 'smooth' }); return; }
     const kd = e.target.closest('[data-kind]');
     if (kd && kd.closest('[data-part="kinds"]')) { const lv = levelsOf(b()).filter((l) => kindOf(l.floor) === kd.dataset.kind); if (lv.length) goLevel(lv[Math.floor((lv.length - 1) / 2)].level); return; }
     const hm = e.target.closest('[data-home]'); if (hm) { pickHome(hm.dataset.home); return; }

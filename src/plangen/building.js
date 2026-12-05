@@ -6,16 +6,16 @@
 // Storeys are levels 0 .. storeys-1; the roof is one more. Level 0 is the ground floor (entrances and shared rooms),
 // then as many club floors as the 185.81 m2 of shared rooms per household needs, then the dwelling floors.
 import { building, floor, unit, room, space, core, door, entry, open, win, place, note, TYPES, resolveBuilding } from '../homes/schema.js';
-import { tierReport } from '../homes/tiers.js';
 import { liftsRequired } from '../homes/validate.js';
 import { polyArea, bbox, sharedEdges, centroid } from '../homes/geom.js';
 import { rng, hashSeed, dist, lerp, roundPoly } from './poly.js';
-import { chooseZoning, bandPoly, bandArea, cutForArea, snapCut, validRanges, PRIVATE } from './zoning.js';
+import { chooseZoning, bandPoly, bandArea, runArea, cutForArea, snapCut, validRanges, PRIVATE } from './zoning.js';
 import { emitUnit } from './emit.js';
 import { chooseHome } from './archetypes/engine.js';
 import { ARCHETYPES } from './archetypes/index.js';
-import { furnishHome, furnishShared, roomRect } from './furnish.js';
-import { HOUSEHOLDS, pickHousehold, residentsProgramme, openProgramme, catchmentFor } from './programme.js';
+import { furnishHome, furnishShared, furnishVenue, roomRect } from './furnish.js';
+import { HOUSEHOLDS, pickHousehold, residentsProgramme } from './programme.js';
+import { venueProgramme, nextRoom, placedRoom, levelsFor, floorTitle, venueList, FLOOR_H as FLOOR_H_ } from './venues.js';
 
 export const COMMONS = 185.81;
 const FLOOR_H = 3.6;
@@ -66,7 +66,11 @@ function emitSharedRoom(r, zone, rnd, into) {
   if (sp.host) o.host = sp.host;
   if (sp.buffer) o.buffer = sp.buffer;
   if (sp.covered) o.covered = true;
-  if (sp.access && !['skypark', 'store', 'bikestore', 'plant'].includes(sp.type)) { o.access = sp.access; o.serves = sp.serves; if (sp.access === 'open') o.zone = 'public'; if (sp.use) o.use = sp.use; if (sp.programmeWhy) o.programmeWhy = sp.programmeWhy; }
+  if (sp.access && !['skypark', 'store', 'bikestore', 'plant'].includes(sp.type)) {
+    o.access = sp.access; if (sp.serves) o.serves = sp.serves; if (sp.access === 'open') o.zone = 'public'; if (sp.use) o.use = sp.use; if (sp.programmeWhy) o.programmeWhy = sp.programmeWhy;
+    // phase H6: an open room is a whole standard venue of the city model, or a long-tail venue for a stated capacity
+    if (sp.basis) { o.basis = sp.basis; o.venue = sp.venue; if (sp.count != null) o.count = sp.count; if (sp.capacity != null) o.capacity = sp.capacity; if (sp.compartment) o.compartment = true; }
+  }
   into.spaces.push(space(r.id, sp.type, roundP(r.poly), o));
   const doorPts = [];
   const big = r.area > 55;
@@ -86,7 +90,7 @@ function emitSharedRoom(r, zone, rnd, into) {
       const bb = bbox(r.poly), need = Math.hypot(bb.w, bb.h) / 3 + 0.1;
       // far corner to a single door: over about 21 m the room wants a second way out wherever it can be
       const farOne = Math.max(...r.poly.map((p) => dist(p, lerp(a, b, 0.5))));
-      if (pair && dist(pair[0], pair[1]) < Math.max(need, w + 1.2)) { if (crowd && dist(pair[0], pair[1]) >= w + 1.2) capOcc = true; if (farOne <= 21 || dist(pair[0], pair[1]) < w + 1.2) pair = null; }
+      if (pair && dist(pair[0], pair[1]) < Math.max(need, w + 1.2)) { if (crowd && dist(pair[0], pair[1]) >= w + 1.2) capOcc = true; if (farOne <= 21 || dist(pair[0], pair[1]) < w + 1.2) pair = null; else if (crowd) capOcc = true; }
     }
     if (capOcc) { into.spaces[into.spaces.length - 1].occupancy = 49; into.capped = (into.capped || 0) + 1; }
     if (pair) {
@@ -99,8 +103,12 @@ function emitSharedRoom(r, zone, rnd, into) {
       let w3 = Math.min(2.4, Math.max(w, (people * 0.0051) / nEx + 0.05));
       while (w3 * nEx < people * 0.0051 && nEx < spots.length) { nEx++; w3 = Math.min(2.4, Math.max(w, (people * 0.0051) / nEx + 0.05)); }
       let pts3 = pair;
-      if (nEx > 2 && spots.length >= nEx) pts3 = Array.from({ length: nEx }, (_, q) => spots[Math.round((q * (spots.length - 1)) / (nEx - 1))]);
-      else if (nEx > 2 || w3 * pts3.length < people * 0.0051) { into.spaces[into.spaces.length - 1].occupancy = Math.min(Math.floor((w3 * pts3.length) / 0.0051), 500); into.capped = (into.capped || 0) + 1; }
+      if (nEx > 2 && spots.length >= nEx) {
+        // the two farthest points of the corridor wall, and the others spread between (the exits must stay a third of the diagonal apart)
+        const rest = spots.filter((p) => dist(p, pair[0]) > w3 + 0.6 && dist(p, pair[1]) > w3 + 0.6).sort((p, q) => Math.min(dist(q, pair[0]), dist(q, pair[1])) - Math.min(dist(p, pair[0]), dist(p, pair[1])));
+        pts3 = rest.length >= nEx - 2 ? [pair[0], ...rest.slice(0, nEx - 2), pair[1]] : Array.from({ length: nEx }, (_, q) => spots[Math.round((q * (spots.length - 1)) / (nEx - 1))]);
+      }
+      else if (!capOcc && (nEx > 2 || w3 * pts3.length < people * 0.0051)) { into.spaces[into.spaces.length - 1].occupancy = Math.min(Math.floor((w3 * pts3.length) / 0.0051), 500); into.capped = (into.capped || 0) + 1; }
       w3 = Math.round(w3 * 20) / 20;
       for (const p of pts3) { into.doors.push(door(r.id, 'corr', { at: p, w: w3, kind, into: 'corr' })); doorPts.push({ at: p, w: w3 }); }
     } else {
@@ -117,8 +125,11 @@ function emitSharedRoom(r, zone, rnd, into) {
     const n = Math.max(1, Math.round(len / 7.2));
     for (let q = 0; q < n; q++) into.windows.push(win(r.id, i, { at: lerp(a, b, (q + 0.5) / n), w: Math.max(0.8, Math.min(3.6, len / n - (len < 2.6 ? 0.5 : 1.2))) }));
   }
-  const rc = roomRect(r.run, r);
-  into.furniture.push(...furnishShared(sp.type, rc, doorPts, rnd));
+  const rc = r.rc || roomRect(r.run, r);
+  const items = sp.basis ? furnishVenue(sp, rc, doorPts, rnd) : furnishShared(sp.type, rc, doorPts, rnd);
+  into.furniture.push(...items);
+  // kept so that a room retyped later (the trim makes some a store) loses its venue's furniture
+  if (into.furnOf) into.furnOf.set(r.id, items);
 }
 const roundP = (p) => p.map(([x, y]) => [x, y]);
 
@@ -199,7 +210,7 @@ export function generateBuilding(spec) {
       const b2 = tryK(2);
       const slope = b1.budgetLeft - b2.budgetLeft;
       const est = slope > 1 ? 1 + b1.budgetLeft / slope : 2;
-      let from = fits(b2) ? 2 : Math.max(3, Math.floor(est) - 2);
+      let from = fits(b2) ? 2 : Math.max(3, Math.floor(est));
       for (k = from; k <= S - 2; k++) { built = tryK(k); if (fits(built)) break; }
     }
     k = built.k;
@@ -227,38 +238,13 @@ export function generateBuilding(spec) {
     plate: built.plate, cores: zone.cores.map((c) => core(c.id, c.kind, roundP(c.shape), { ...(c.cars ? { cars: c.cars } : {}), ...(c.evac ? { evac: true } : {}), ...(c.lobby ? { lobby: true } : {}), ...(c.refuge ? { refuge: true } : {}) })),
     units, floors: built.floors,
   });
-  const cal = calibrateOpen(b);
-  meta.openVenues = cal.venues; meta.openFits = cal.fits;
+  meta.venues = built.venues; meta.openVenues = built.venues.length; meta.venueSwaps = built.swaps; meta.venueExtra = built.extra; meta.unfinished = built.unfinished; meta.padding = built.padding;
   meta.ms = now() - t0;
   meta.turn = canon.deg;
   meta.plateArea = zone.plateArea;
   meta.homes = homesByTier[homesByTier.length - 1].map((h) => ({ id: h.id, hh: h.hh.id, private: h.privateArea, outdoor: h.outdoorArea, corner: h.corner, corners: h.corners, twoExits: h.twoExits, rooms: h.rooms.length, issues: h.issues, archetype: h.archetype, archetypeName: h.archetypeName, plot: h.plot, livability: h.livability ? { ...h.livability, openShare: Math.round(h.livability.openShare * 1000) / 1000, corridorShare: Math.round(h.livability.corridorShare * 1000) / 1000, prospect: Math.round(h.livability.prospect * 10) / 10 } : null }));
-  return { ok: true, building: cal.building, meta, zone, homes: homesByTier, reuse: { zr, cars }, hhIds: hhOf.map((h) => h.id), emitUnit, compact: () => compactBuilding(cal.building, zone, homesByTier, built, meta) };
+  return { ok: true, building: b, meta, zone, homes: homesByTier, reuse: { zr, cars }, hhIds: hhOf.map((h) => h.id), emitUnit, compact: () => compactBuilding(b, zone, homesByTier, built, meta) };
 }
-/**
- * Open rooms declare the catchment they serve. The toolkit (src/homes/tiers.js) judges each against the services
- * model: visits a day against a comfortable capacity. Rather than copy that model, ask it: read its report, and
- * scale each venue's declared people by drawn / required until every venue "fits" (three rounds at most).
- * Returns a NEW building object (the toolkit caches resolved buildings by identity).
- */
-export function calibrateOpen(b0) {
-  let b = b0, venues = 0, fits = 0;
-  for (let it = 0; it < 4; it++) {
-    let rep;
-    try { rep = tierReport(resolveBuilding(b)); } catch { break; }
-    venues = rep.open.length; fits = rep.open.filter((v) => v.verdict === 'fits').length;
-    const fix = new Map();
-    for (const v of rep.open) {
-      if (v.verdict === 'fits' || !(v.required > 0) || !(v.drawn > 0)) continue;
-      const people = Math.max(30, Math.round((v.people * v.drawn) / v.required / 10) * 10);
-      for (const r of v.rooms) fix.set(`${r.floor}|${r.id}`, people);
-    }
-    if (!fix.size || it === 3) break;
-    b = { ...b, floors: b.floors.map((f) => ({ ...f, spaces: (f.spaces || []).map((s) => (fix.has(`${f.id}|${s.id}`) ? { ...s, serves: { people: fix.get(`${f.id}|${s.id}`), walkMinutes: fix.get(`${f.id}|${s.id}`) > 5000 ? 15 : 5 } } : s)) })) };
-  }
-  return { building: b, venues, fits };
-}
-
 /**
  * Turn a footprint so its dominant wall direction lies along x (the validator and the furniture grids work in sheet axes),
  * and move it to positive coordinates. Returns { fp, deg }: deg is the clockwise turn that was taken OUT.
@@ -303,12 +289,12 @@ function buildFloors(ctx) {
     for (const s of zone.coreSpaces) {
       let type = s.type, name = s.name;
       const o = {};
-      if (s.atrium && kind === 'ground') { type = 'wintergarden'; name = 'Atrium garden'; o.access = 'open'; o.serves = { people: 800, walkMinutes: 5 }; o.zone = 'public'; o.note = `Under the rooflight, ${S - 1} floors up`; }
+      if (s.atrium && kind === 'ground') { type = 'wintergarden'; name = 'Atrium garden'; o.access = 'residents'; o.serves = 'building'; o.programmeWhy = WHY; o.note = `Under the rooflight, ${S - 1} floors up`; }
       if (s.passage && kind === 'ground') { type = 'lobby'; name = 'Entrance'; }
       if (s.id === 'cstore2' && (kind === 'ground' || kind === 'club')) { type = 'toilets'; name = 'WCs'; }
       f.spaces.push(space(s.id, type, roundP(s.shape), { name, ...o, ...(s.passage ? { walk: true } : {}) }));
       if (s.fan) { const e = s.fan.corridorEdges.slice().sort((p, q) => dist(q[0], q[1]) - dist(p[0], p[1]))[0]; f.doors.push(door(s.id, 'corr', { at: lerp(e[0], e[1], 0.5), w: 0.9, kind: 'sliding' })); }
-      if (s.atrium && kind === 'ground') { for (const p of zone.corridor.parts) for (const e of sharedEdges(p, s.shape, 1e-4, 2.4).slice(0, 1)) f.doors.push(door(s.id, 'corr', { at: lerp(e.a, e.b, 0.5), w: 1.8, kind: 'double' })); tierArea.open += polyArea(s.shape); budget -= polyArea(s.shape); f.furniture.push(...furnishShared('wintergarden', rectOf(s), [], rnd)); }
+      if (s.atrium && kind === 'ground') { for (const p of zone.corridor.parts) for (const e of sharedEdges(p, s.shape, 1e-4, 2.4).slice(0, 1)) f.doors.push(door(s.id, 'corr', { at: lerp(e.a, e.b, 0.5), w: 1.8, kind: 'double' })); tierArea.residents += polyArea(s.shape); budget -= polyArea(s.shape); f.furniture.push(...furnishShared('wintergarden', rectOf(s), [], rnd)); }
       if (type === 'toilets') f.furniture.push(...furnishShared('toilets', rectOf(s), [], rnd));
       if (s.id === 'centre' && !s.atrium) { const e = sharedEdges(s.shape, zone.corridor.parts[0], 1e-4, 1.2)[0]; if (e) f.doors.push(door(s.id, 'corr', { at: lerp(e.a, e.b, 0.5), w: 0.9, kind: 'sliding' })); }
     }
@@ -389,56 +375,45 @@ function buildFloors(ctx) {
     }));
   }
 
-  // ---- ground and club floors: the programme, cut along the band in order
-  const dwResidents = COMMONS * H - budget; // landing rooms on the dwelling floors, already counted
-  let reserve = Math.min(resRooms.reduce((a, q) => a + q.area, 0), Math.max(0, budget * 0.6));
-  const resQueue = resRooms.slice();
-  const queue = openProgramme({ budget: Math.max(60, budget - reserve), seed: hashSeed(seed, id, 'open') });
-  void dwResidents;
+  // ---- ground and club floors (phase H6, src/plangen/venues.js): the residents' rooms, whole standard venues of the city
+  // model and a seeded assortment of long-tail venues, each floor a type of its own and named by what is on it
+  const bandOf = (fr) => (fr.cyclic ? runArea(fr.run, 0, D) : bandArea(fr.run, fr.g0, fr.g1, 0, D));
+  const capClub = zone.free.reduce((s, fr) => s + bandOf(fr), 0);
+  const capGround = Math.max(0, capClub - (zone.slots.length ? 0 : D * 6.6) - D * 5.4);
+  const slotA = zone.slots.reduce((q, sl) => { const b2 = slotRoom(sl, 'b'); return q + (b2 && !b2.small ? polyArea(b2.shape) : 0); }, 0);
+  const atriumA = zone.coreSpaces.filter((s) => s.atrium).reduce((q, s) => q + polyArea(s.shape), 0);
+  const levelsV = levelsFor(k, capGround, capClub);
+  const pbb = bbox(outer);
+  const straight = Math.min(Math.max(...zone.free.map((fr) => (fr.cyclic ? fr.run.G / 4 : fr.g1 - fr.g0))), Math.max(pbb.w, pbb.h));
+  const minRoom = Math.max(40, Math.round(3.4 * D));
+  const P = venueProgramme({ seed, id, budget: budget - k * slotA - atriumA, residents: resRooms, levels: levelsV, minRoom, footprint: [straight, D] });
   const counted = [], fillers = [];
-  const mkShared = (kind, fid, name, level, description, top = false) => {
-    // a floor type may stand for several identical levels (the map's tall towers: see the club floors below)
-    const levels = Array.isArray(level) ? level[1] - level[0] + 1 : 1;
+  const mkShared = (L) => {
+    const kind = L.ground ? 'ground' : 'club';
+    const fid = L.ground ? 'ground' : k > 1 ? `club${L.level}` : 'club';
     const f = common(kind);
-    if (levels > 1) { const sa = zone.slots.reduce((q, sl) => { const b2 = slotRoom(sl, 'b'); return q + (b2 && !b2.small ? polyArea(b2.shape) : 0); }, 0); budget -= sa * (levels - 1); tierArea.residents += sa * (levels - 1); }
-    let lobbyDone = kind !== 'ground' || zone.slots.length > 0, storeDone = kind !== 'ground', n = 0, prev = null;
+    f.furnOf = new Map();
+    let lobbyDone = kind !== 'ground' || zone.slots.length > 0, storeDone = kind !== 'ground', n = 0;
     const filler = kind === 'ground' ? { type: 'store', name: 'Stores and plant', filler: 1 } : { type: 'skypark', name: 'Sky garden', filler: 1, covered: true, note: 'Open to the air' };
     for (const fr of zone.free) {
       const rooms = fillInterval(zone, fr, (rem) => {
-        if (!lobbyDone) { lobbyDone = true; prev = null; return { type: 'lobby', name: 'Entrance hall', area: Math.min(rem, D * 6.6), lobby: 1 }; }
+        if (!lobbyDone) { lobbyDone = true; return { type: 'lobby', name: 'Entrance hall', area: Math.min(rem, D * 6.6), lobby: 1 }; }
         if (!storeDone) { storeDone = true; return { type: 'bikestore', name: 'Bikes, prams and deliveries', area: Math.min(rem, D * 5.4), overhead: 1 }; }
-        if (budget / levels < 20) { prev = null; return { ...filler, area: rem }; }
-        if (!top) reserve = Math.min(reserve, Math.max(0, budget - 20));
-        const clash = (x) => prev && ((isSleep(x.type) && isLoud(prev)) || (isLoud(x.type) && isSleep(prev)));
-        const bad = (x) => clash(x) || (top && loudOf(x.type) >= 3);
-        // the last club floor, under the homes, starts with the residents' own rooms; everything else is open rooms
-        if ((top || (ctx.spread && ((budget - reserve) / levels < 20 || !queue.length))) && resQueue.length && reserve > 1) {
-          let qi = resQueue.findIndex((x) => !bad(x)); if (qi < 0) qi = 0;
-          const a = resQueue.splice(qi, 1)[0];
-          const area = Math.min(a.area, budget / levels);
-          reserve = Math.max(0, reserve - a.area * levels);
-          prev = a.type;
-          return { ...a, area, access: 'residents', serves: 'building', programmeWhy: WHY };
+        // what is left: a sky garden, or a store if it is too small to be a garden anyone would sit in (a scrap of
+        // sky garden would be read as the building's only play space)
+        return nextRoom(P, L, rem, budget) || (rem < 60 && kind !== 'ground' ? { type: 'store', name: 'Store', filler: 1, area: rem } : { ...filler, area: rem });
+      }, `${fid}_${n++}_`, (r) => {
+        const sp = r.spec;
+        if (sp.item) {
+          r.rc = roomRect(r.run, r);
+          const fin = placedRoom(P, L, sp, r.area, [r.rc.W, r.rc.H]);
+          const { item: _i, maxArea: _m, ...rest } = sp;
+          if (!fin) r.spec = { ...rest, type: 'lounge', name: 'Common room', access: 'residents', serves: 'building', programmeWhy: WHY };
+          else if (fin.access === 'residents') r.spec = { ...rest, access: 'residents', serves: 'building', programmeWhy: WHY };
+          else r.spec = { ...rest, ...fin };
         }
-        if ((budget - reserve) / levels < 20) { prev = null; return { ...filler, area: rem }; }
-        let qi = queue.findIndex((x) => !bad(x));
-        if (qi < 0 && queue.length) qi = 0;
-        if (qi < 0) {
-          // every kind of open room is placed: what is left of the budget goes to the last one's neighbour as a sky garden,
-          // and the trim below turns sky gardens into garden rooms if the total is short
-          prev = null; return { ...filler, area: rem };
-        }
-        const a = queue.splice(qi, 1)[0];
-        const avail = (budget - reserve) / levels;
-        let area = Math.min(Math.max(GEN, a.area), avail);
-        if (avail - area < 40) area = avail;
-        if (a.type === 'hallroom') area = Math.min(area, 300); // under 500 people: two exits are enough
-        const back = { ...a };
-        a.requeue = () => queue.unshift(back);
-        if (avail - area < 30) area = avail;
-        prev = a.type;
-        return { ...a, area, access: 'open', requeue: a.requeue, ...(a.type === 'hallroom' ? { maxArea: 300 } : {}) };
-      }, `${fid}_${n++}_`, (r) => { if (r.spec.access === 'open') { const cf = catchmentFor(r.spec.type, r.area, residentsN); r.spec = { ...r.spec, serves: { people: Math.min(cf.catchment, 4000), walkMinutes: 5 }, use: cf.use || undefined }; } if (!r.spec.filler && !r.spec.overhead && !r.spec.lobby) { budget -= r.area * levels; tierArea[r.spec.access === 'open' ? 'open' : 'residents'] += r.area * levels; } });
+        if (!r.spec.filler && !r.spec.overhead && !r.spec.lobby) { budget -= r.area; tierArea[r.spec.access === 'open' ? 'open' : 'residents'] += r.area; }
+      });
       // a sleeping room that still ends up beside a loud one declares its wall
       rooms.forEach((r, i) => {
         const nb = [rooms[i - 1], rooms[i + 1], fr.cyclic && i === 0 ? rooms[rooms.length - 1] : null, fr.cyclic && i === rooms.length - 1 ? rooms[0] : null].filter((q) => q && q !== r);
@@ -449,47 +424,46 @@ function buildFloors(ctx) {
           f.spaces.push(space(r.id, 'lobby', roundP(r.poly), { name: r.spec.name, walk: true }));
           // the front door in the middle of its longest facade edge
           let best = null;
-          for (let i = 0; i < r.nOuter - 1; i++) { const L = dist(r.poly[i], r.poly[i + 1]); if (!best || L > best.L) best = { L, at: lerp(r.poly[i], r.poly[i + 1], 0.5) }; }
+          for (let i = 0; i < r.nOuter - 1; i++) { const Lx = dist(r.poly[i], r.poly[i + 1]); if (!best || Lx > best.L) best = { L: Lx, at: lerp(r.poly[i], r.poly[i + 1], 0.5) }; }
           f.doors.push(door(r.id, 'out', { at: best.at, w: 1.8, kind: 'double' }));
           f.furniture.push(...furnishShared('lobby', roomRect(r.run, r), [{ at: best.at, w: 1.8 }], rnd));
           continue;
         }
         emitSharedRoom(r, zone, rnd, f);
         const spObj = f.spaces.find((q) => q.id === r.id);
-        if (r.spec.filler) fillers.push({ sp: spObj, area: r.area * levels }); else if (!r.spec.overhead) counted.push({ sp: spObj, area: r.area * levels, f });
+        if (r.spec.filler) fillers.push({ sp: spObj, area: r.area }); else if (!r.spec.overhead) counted.push({ sp: spObj, area: r.area, f, rec: r.spec.rec || null });
+        if (r.spec.rec) r.spec.rec.sp = spObj;
       }
     }
-    return floor({ id: fid, name, levels: level, serves: 'building', height: kind === 'ground' ? 4.5 : FLOOR_H, plate: basePlate.map(roundP), description, spaces: f.spaces, doors: f.doors, windows: f.windows, furniture: f.furniture, notes: f.notes,
-      ...(kind === 'club' ? { acoustic: 'Floating floors and a 400 mm service void over every club room; the dwelling floors above sit on resilient bearings' } : {}) });
+    // what this level did not take goes on to the next one built
+    P.spill.unshift(...L.items.splice(0));
+    const height = L.ground ? FLOOR_H_.ground : L.double ? FLOOR_H_.double : FLOOR_H_.club;
+    return floor({ id: fid, name: fid, levels: L.level, serves: 'building', height, plate: basePlate.map(roundP), description: '', spaces: f.spaces, doors: f.doors, windows: f.windows, furniture: f.furniture, notes: f.notes,
+      acoustic: 'Floating floors and a 400 mm service void over every shared room; the floors above sit on resilient bearings' });
   };
-  const floors = [mkShared('ground', 'ground', 'Ground floor', 0, 'Entrances, and the open rooms: the venues this building keeps for the neighbourhood, reached from the street without passing a front door.')];
-  const CLUB_TYPES = 6;
-  if (ctx.spread && k > CLUB_TYPES) {
-    // the map's tall towers (opt-in): no more than six kinds of club floor. The top one, under the homes, is the
-    // residents' own; the levels below it are split into five runs, each run one floor type repeated.
-    const runs = CLUB_TYPES - 1, below = k - 1;
-    let from = 1;
-    for (let g = 0; g < runs; g++) {
-      const n = Math.floor(below / runs) + (g < below % runs ? 1 : 0);
-      const to = from + n - 1;
-      floors.push(mkShared('club', `club${g + 1}`, n > 1 ? `Club floors ${from} to ${to}` : `Club floor ${from}`, n > 1 ? [from, to] : from, 'Shared rooms, the same on each of these floors.', false));
-      from = to + 1;
-    }
-    floors.push(mkShared('club', `club${runs + 1}`, `Club floor ${k}`, k, "Residents' rooms: the house's own, chosen by its vote.", true));
-  } else for (let c = 1; c <= k; c++) floors.push(mkShared('club', k > 1 ? `club${c}` : 'club', k > 1 ? `Club floor ${c}` : 'Club floor', c, "Residents' rooms: the house's own, chosen by its vote.", c === k));
+  // the top shared floor first (the residents' rooms), then the ground floor, then upwards: what is left over is a sky garden
+  // on the last floor built, just under the residents' floor
+  const buildOrder = [levelsV[levelsV.length - 1], ...levelsV.slice(0, -1)];
+  const sharedFloors = new Map();
+  for (const L of buildOrder) { sharedFloors.set(L.level, mkShared(L)); L.built = true; }
+  const floors = levelsV.map((L) => sharedFloors.get(L.level));
   floors.push(...homeFloors);
   // ---- trim: walls land on legal positions, not on the budget, so the last room can leave the total a few per cent out.
   // Retype whole rooms (a shared room becomes a store, or a sky garden becomes a lounge) until the total is within 1%.
+  // A room of a city-model venue is never trimmed (the venue is whole).
   {
     const tol = COMMONS * H * 0.012;
     for (let it = 0; it < 6 && Math.abs(budget) > tol; it++) {
       if (budget < 0) {
         const X = -budget;
-        const c = counted.filter((q) => !q.done && q.area <= X + tol).sort((p, q) => Math.abs(p.area - X) - Math.abs(q.area - X))[0];
+        const c = counted.filter((q) => !q.done && q.area <= X + tol && !(q.rec && q.rec.kind === 'demand')).sort((p, q) => Math.abs(p.area - X) - Math.abs(q.area - X))[0];
         if (!c) break;
         tierArea[c.sp.access === 'open' ? 'open' : 'residents'] -= c.area;
-        c.done = true; c.sp.type = 'store'; c.sp.name = 'Store rooms'; delete c.sp.access; delete c.sp.serves; delete c.sp.zone; delete c.sp.note; delete c.sp.host; delete c.sp.occupancy;
-        c.f.furniture = c.f.furniture.filter(() => true);
+        c.done = true; c.sp.type = 'store'; c.sp.name = 'Store rooms';
+        for (const key of ['access', 'serves', 'zone', 'note', 'host', 'occupancy', 'basis', 'venue', 'capacity', 'count', 'compartment', 'programmeWhy']) delete c.sp[key];
+        if (c.rec) c.rec.trimmed = true;
+        const gone = new Set((c.f.furnOf && c.f.furnOf.get(c.sp.id)) || []);
+        if (gone.size) { const keep = c.f.furniture.filter((it) => !gone.has(it)); c.f.furniture.length = 0; c.f.furniture.push(...keep); }
         budget += c.area;
       } else {
         const c = fillers.filter((q) => !q.done && q.area <= Math.min(250, budget + tol)).sort((p, q) => Math.abs(p.area - budget) - Math.abs(q.area - budget))[0];
@@ -500,6 +474,27 @@ function buildFloors(ctx) {
       }
     }
   }
+  P.rooms = P.rooms.filter((r) => !r.trimmed);
+  // ---- the city-model venues are whole: the count of standard venues is what was drawn
+  for (const it of P.demand.values()) {
+    const recs = P.rooms.filter((r) => r.kind === 'demand' && r.it === it);
+    const drawn = recs.reduce((s, r) => s + r.area, 0), std = it.b.standardM2;
+    if (!recs.length) continue;
+    let c = it.count;
+    if (drawn < c * std * 0.85 || drawn > c * std * 1.25) c = Math.max(1, Math.round(drawn / std));
+    if (drawn >= c * std * 0.85 && drawn <= c * std * 1.25) { it.count = c; for (const r of recs) if (r.sp) r.sp.count = c; continue; }
+    // too little of it was drawn to be a whole venue: its rooms become the residents'
+    P.unfinished = (P.unfinished || 0) + 1;
+    for (const r of recs) { if (!r.sp) continue; tierArea.open -= r.area; tierArea.residents += r.area; r.sp.access = 'residents'; r.sp.serves = 'building'; r.sp.programmeWhy = WHY; for (const key of ['basis', 'venue', 'count', 'zone']) delete r.sp[key]; r.kind = 'residents'; }
+  }
+  // ---- each shared floor is named by what is on it
+  for (const L of levelsV) {
+    const fl = sharedFloors.get(L.level), here = P.rooms.filter((r) => r.level === L.level);
+    fl.name = floorTitle(here, L.ground) + (L.double ? ' (double height)' : '');
+    const v = venueList({ rooms: here });
+    fl.description = v.length ? `${v.map((q) => `${q.name}: ${q.holds}`).join('; ')}.` : 'The residents’ own rooms, chosen by their vote.';
+  }
+  const venues = venueList(P);
   // ---- roof
   {
     const sp = [];
@@ -513,7 +508,7 @@ function buildFloors(ctx) {
     zone.cells.forEach((c) => { const bp = bandPoly(c.run, c.g0, c.g1, 0, D); fu.push(...furnishShared('roofgarden', roomRect(c.run, { poly: bp.poly, g0: c.g0, g1: c.g1 }), [], rnd)); });
     floors.push(floor({ id: 'roof', name: 'Roof', levels: S, height: 3.0, roof: true, plate: basePlate.map(roundP), description: 'Gardens, growing beds and solar roof.', spaces: sp, doors: [], windows: [], furniture: fu }));
   }
-  return { floors, budgetLeft: budget, k, m, H, usedUnits, plate: basePlate.map(roundP), tierArea };
+  return { floors, budgetLeft: budget, k, m, H, usedUnits, plate: basePlate.map(roundP), tierArea, venues, swaps: P.swaps, extra: P.extra || 0, unfinished: P.unfinished || 0, padding: Math.round(P.padding) };
 }
 /** Shared rooms other communities come to (HOMES_SPEC, "Two kinds of shared space"); everything else is the residents' own. */
 export const OPEN_TYPES = new Set(['restaurant', 'cafe', 'bar', 'spa', 'pool', 'sauna', 'makerspace', 'rehearsal', 'hallroom', 'library', 'clinic', 'playground', 'nursery', 'growing', 'gym', 'climbing', 'cinema', 'shop', 'market', 'theatre', 'classroom']);

@@ -982,7 +982,8 @@ space('kitchen', 'sharedkitchen', shape, { access: 'open', basis: 'demand', venu
 space('alley', 'hall', shape, { access: 'open', basis: 'abundance', venue: 'bowling', capacity: 8 })
 space('lab', 'workshop', shape, { access: 'open', basis: 'abundance', venue: 'chem-lab', capacity: 16, compartment: true })
 space('hall', 'hall', shape, { ..., clearHeight: 7.8 })      // a double-height room declares its clear height (default: floor-to-floor less 0.6 m)
-space('x', ..., { ..., instance: 'east' })                   // rooms of one venue on different floors (rooms with one venue id on one floor are one venue)
+space('x', ..., { ..., instance: 'east' })                   // rooms of one venue on different floors (rooms with one venue id on one floor are one venue);
+                                                             // a second venue of a kind, with segment: (see "A second of a kind" below)
 ```
 
 **The block's list** (`blockVenues()`) is every services type and level whose people per venue, in the reference city at central demand, is
@@ -993,18 +994,18 @@ indoor), corner grocers (300 m²) and community halls and workshops (1,000 m²).
 people; 12.8 per 5-minute walk". Clinics, pools, bath houses, libraries, playhouses, climbing halls, conservatories and secondary schools
 belong to civic buildings (classes C and D). In a home building they can appear only as long-tail venues at a catalogue size.
 
-**The catalogue** (`src/data/venues-abundance.js`, 94 venues in 7 families: making and manufacturing, science, play and sport, arts and
+**The catalogue** (`src/data/venues-abundance.js`, 98 venues in 7 families (94 at first; four added since, below): making and manufacturing, science, play and sport, arts and
 performance, food and social, quiet and care, growing and nature). Each entry gives:
 `area(capacity) = fixed + perUnit × capacity`, the capacity range `cap: { min, typical, max }` with the literal `size` at each (the test
 recomputes every one), `clear` height, floor `load` (kPa), `noise` (dB(A)), `separation` (`none` | `acoustic` | `buffer-floor`), `hazard`
 (`none` | `low` | `moderate` | `high`), `goods` (`none` | `trolley` | `goods` | `ground`), `placement` (`any` | `ground` | `roof`), `minDims`,
 power, water, extraction, vibration, `safety` rules, `robots` (the tasks robots do), `scale` (`home` | `civic`), and **`source`**:
 `{ title, url, says }` for a page that was opened, or `null` with `basis: 'estimate'`. `basis: 'derived'` means the figure was worked out
-from the source's numbers, and `says` shows the working. 35 entries are sourced: BB103 (school labs, workshops, studios, music rooms,
+from the source's numbers, and `says` shows the working. 38 entries are sourced (35 at first, and the learner pool, the bath house and the repair shop since): BB103 (school labs, workshops, studios, music rooms,
 sports hall), CLEAPSS G14, the NIH lab module bulletin, the Fab Foundation, Striker and Topend (bowling), the Western Australian sports
 dimensions guide (squash, judo, boxing, ice hockey), the IIHF, sportscotland (curling), Archery GB, Trackman, the LTA (padel), Brunswick
 (billiards), WebJunction (library seats), the Independent Cinema Office, Ash-Dome, Creative Victoria (black box) and the Pittsburgh Glass
-Center. The other 59 are estimates, and the page says so ("no source found: this project's estimate").
+Center. The other 60 are estimates, and the page says so ("no source found: this project's estimate").
 
 | Rule id | Level | Check |
 |---|---|---|
@@ -1024,7 +1025,7 @@ Center. The other 59 are estimates, and the page says so ("no source found: this
 | `abundance-goods` | error | a `goods` venue that is above the ground floor with no goods lift (`use: 'goods'`) on its floor; a `ground` venue that is not on the ground floor |
 | `abundance-placement` | error | a `ground` venue off the ground floor, or a `roof` venue that is not on the roof or the top level |
 | `abundance-scale` | error | a `civic` venue (ice rink, curling) in a building that is not `civic` |
-| `abundance-variety` | error | the same venue id twice in a building (or one venue on a floor type repeated on several levels); 6 or more long-tail venues from fewer than 4 families |
+| `abundance-variety` | error | the same venue id twice in a building unless the second is in a different segment, and never three times (or one venue on a floor type repeated on several levels, unless two levels in two neighbourhoods); 6 or more long-tail venues from fewer than 4 families |
 
 `pickVenues(seed, areaBudget, constraints)` returns a seeded, varied assortment that fits an area:
 `{ venues: [{ id, name, family, capacity, holds, area, band, source }], total, left, families }`. Constraints:
@@ -1079,9 +1080,102 @@ the turned wing to show the rules at work. The reading room has only a flat's ki
 there as its own compartment, while squash fails its 5.64 m clear height. The workshop has two bedrooms above it, so the chemistry lab
 (moderate hazard) and squash (buffer floor) both fail there.
 
-### What the four H5 buildings now report
+### The toolkit owner's pass after the four H6 revisions
 
-Every open room in them declares a catchment and no basis. `node src/homes/check.mjs <id>`:
+**Catalogue additions** (98 venues now). Each is its own kind, so the buildings stop using a stand-in:
+
+| id | Venue | Family | area(capacity) | Source (opened 2026-12-04) |
+|---|---|---|---|---|
+| `learner-pool` | Learner pool (teaching pool) | play | 25 + 9.3 × bathers (15 to 50; 30 = 304 m²); 3.5 m clear; min 17 × 11 m | Sport England, Swimming pools design guidance note (2013): "Learner pool 13 x 7m 91.00 m2", 2 m surrounds, 3 m² of water a bather, changing equal to the water area. 187 m² hall + 91 m² changing = 278 m² for 30 |
+| `bath-house` | Bath house (thermal baths) | quiet | 40 + 8.9 × bathers (12 to 80); 3.0 m clear | Fluidra, a worked wellness centre: 65 users at once; water 338.84, temperature 117.84, relaxation 46.63 m² and two changing rooms of about 38 m² = 579 m² / 65 |
+| `clock-repair` | Clock and instrument repair shop | making | 12 + 3.5 × benches (4 to 30); vibration-sensitive | H.S. Walsh, watchmaker's bench HB260: 1200 × 600 mm, 790 mm deep with armrests; 1.2 × 2.9 m a bench with the seat and aisle (this project's reading) |
+| `winter-garden` | Winter garden (ground-floor glasshouse) | nature | 20 + 10 × planted beds (6 to 40); 4.0 m clear; ground floor | none found: an estimate (the roof `tropical-house` stays) |
+
+A residents' treatment or physiotherapy room is not a venue: it stays a residents' room. The stand-ins were re-pointed (only the `venue:`
+ids): the Family bath house's learner pool (`sauna` → `learner-pool`), the Garden house's bath house (`sauna` → `bath-house`) and its clock and
+instrument repair (`electronics-lab` → `clock-repair`), the Crescent's sky baths (`sauna` → `bath-house`). All four still check with 0 errors.
+
+**A second of a kind** (HOMES_SPEC.md, lead ruling on filling the long tail, point 3). Rooms of one venue share `instance`; a second venue of the
+same id is another `instance`, and it is allowed **only in a different segment of the building, and at most twice** (`VARIETY.maxOfKind`).
+A venue's segment is, in order: `segment:` on the room, `segment:` on its floor, or the declared neighbourhood (`building.neighbourhoods`) that
+holds every level of its floor (`segmentOf(model, fl, sp)`). Two of a kind with no segment, one segment, or the same segment are an
+`abundance-variety` error that says which; a third is an error whatever the segments. A floor type repeated on two levels is two venues: it
+passes only when each level lies in a different neighbourhood. `variety(list)` takes `{ id, family, segment }`; without segments it behaves as
+before.
+
+```js
+space('k2', 'sharedkitchen', shape, { access: 'open', basis: 'abundance', venue: 'test-kitchen', capacity: 24, instance: 'west', segment: 'west wing' })
+floor({ id: 'club-a', ..., segment: 'north tower' })          // every room on the floor is in that segment
+```
+
+**Demand venues honour `instance` too.** Rooms of one services type are pooled across the building as one venue of `count` standard venues (as
+before); rooms with an `instance` are a venue of their own, judged whole by themselves (two restaurants, each `count: 1`, on one floor).
+
+**Across buildings.** `node src/homes/check.mjs --set` validates every registered building (the sample is left out; `--with-sample` puts it
+in), lists each one's long-tail venue kinds, and prints a matrix: for each pair, the share of the smaller building's long-tail ids that the
+other has too (`similarity(entries)` in abundance.js; the Jaccard index is printed beside it). A pair above 50% (`SIMILARITY_WARN`) is a
+`venue-similarity` warning; the venues found in more than one building are listed. Demand venues are left out (every block needs them).
+It exits 0 unless a building is broken. At this writing (buildings as redone in H6):
+
+|  | crescent | family | elder | trefoil |
+|---|---|---|---|---|
+| crescent | · | 94% | 96% | 99% |
+| family | 94% | · | 44% | 81% |
+| elder | 96% | 44% | · | 83% |
+| trefoil | 99% | 81% | 83% | · |
+
+The playhouse (civic) has no long-tail venue. Five of six pairs are above the line: the Crescent and the Trefoil each used nearly the whole
+catalogue (91 and 79 kinds), so every smaller neighbour is inside them. That is reported, not ruled on.
+
+**Venue symbols** (furniture kinds, `src/homes/furniture.js`; sizes in `FURNITURE`, schema.js). At `rot: 0` the back is north. Existing
+symbols are unchanged; the pottery wheel is `wheel`, the kiln `kiln`, the loom `loom`, the lathe `lathe`, a theatre's raked seating `seats.bank`.
+
+| Kind | Size (m) | Draws |
+|---|---|---|
+| `bowling.lane` | 1.69 × 25.41 | one lane and its gutters (Striker: 3.38 m a pair): the pinsetter at the back, the ten pins on the deck, target arrows, the foul line, the approach; loud |
+| `lab.bench` | 3.0 × 1.5 | an island bench with a service spine, gas taps, a sink at one end, stools both sides |
+| `fume.cupboard` | 1.5 × 0.9 | carcass, sliding sash (dashed), the duct rising from the top; 0.9 m clear in front |
+| `microscope.bench` | 2.4 × 0.75 | a bench of microscopes (stage, eyepieces), one every 0.8 m |
+| `mill` | 1.6 × 1.4 | a milling machine: base, T-slot table and handwheels, the head; loud |
+| `robot.cell` | 4.0 × 4.0 | a fenced CNC and robot-arm cell: the fence (dashed), the machine bed, the arm on its base, an interlocked gate in front; loud |
+| `press.print` | 1.8 × 1.1 | a letterpress: the bed, the forme, the inking roller |
+| `enlarger` | 0.9 × 0.7 | baseboard, column, the lens head, the easel |
+| `brew.tun` | 1.4 round | a mash tun, kettle or fermenter: shell, manway, agitator, outlet |
+| `archery.lane` | 1.2 × 21.0 | an 18 m lane: the shooting line in front, 5 m ticks, the target 3 m from the back netting (floor marking: `free`) |
+| `archery.target` | 1.2 × 0.6 | the boss on its stand, the face to the front |
+| `trampoline.bed` | 2.91 × 5.05 | a competition trampoline (FIG frame) with its bed and cross and the padded end decks |
+| `court.squash` | 6.4 × 9.75 | squash floor markings: the front wall and tin at the back, the short line, the half-court line, the service boxes (`free`, loud) |
+| `billiard.table` | 1.65 × 2.95 | a 9 ft table: cushions, cloth, six pockets, the baulk line and the D |
+| `climbing.line` | 8.0 × 2.5 | the line of a climbing wall with holds and volumes, and the impact matting in front of it (`free`) |
+| `telescope` | 1.2 round | pier, tube, counterweight |
+| `dome` | 5.03 round | an observatory dome (Ash-Dome model R): the ring, the shutter slit, the telescope at the centre |
+| `seats.cinema` | 6.0 × 4.4 | stepped rows of wide cinema seats with arms, the aisle at one side; the screen is to the north |
+| `sim.rig` | 1.0 × 2.0 | a racing simulator: seat, wheel and pedals, three screens in an arc |
+| `sim.golf` | 5.0 × 7.0 | a golf simulator bay: impact screen, hitting mat and tee, projector, the safety line |
+
+**Fixes.**
+- `checkOpen` ignored `instance` for demand venues (above).
+- A floor's or the building's `programmeWhy` was printed beside every residents' room on that floor. Rooms still inherit it (it waives their
+  size checks, as before), but a resolved space now says where its reason came from (`programmeWhyFrom`: `room`, `floor`, `building`); a room's
+  own reason is printed on its row, and a floor's or the building's once, under the table ("By choice, for Club floor: ...").
+  `programme.js` exports `whyParts`, `sharedWhys` and `whyNotesHtml`.
+- `seat-spacing` read "21.8 m from a seat; put a bench at least every 30 m", which looked like a warning under its own limit. A seat every 30 m
+  leaves nobody more than 15 m from one, which is what is tested; the message now says so.
+- `tests/homes.shot.mjs` zoomed about the middle of the sheet and panned to a fixed south-east point, which was blank for court and arc plans.
+  It now zooms (three double-clicks) on the densest drawn region (the 3 × 3 block of an 8 × 8 grid over the viewer with the most room hit
+  areas; `floor-zoom-se` looks only in the south-east quarter), checks that rooms are in view, and lays the sticky tab bar flat while it
+  photographs sections. It deletes a building's old `homes-<id>-*.png` before photographing it again.
+- Long route titles wrap inside their buttons on a phone; the tiers and programme tables carry a scroll margin for the sticky tab bar (taller
+  on a phone).
+- Homes on two levels were captioned "Entry level" / "Upper level" in part order, so a walk-down home's lower level read as its entry.
+  Captions now count from the front door (`levelCaption`: Entry, Upper or Lower level; Level +2, Level −1 beyond two), and a floor holding the
+  lower levels of walk-down homes says "lower levels of the homes above" (`otherLevelsText`), not "upper levels of the homes below".
+- `tests/homes-h6.test.mjs`: "the four H5 buildings fail H6" is now "the four redone buildings pass H6", and an H5-style fixture built from
+  the sample (open rooms with catchments and no basis) proves `open-basis` still fires. tests/homes-h6-toolkit.test.mjs covers the rest.
+
+### What the four H5 buildings reported before their H6 revisions
+
+Every open room in them declared a catchment and no basis. `node src/homes/check.mjs <id>` at the start of H6:
 
 | Building | Errors | of which `open-basis` | Open area to redo | Per household |
 |---|---|---|---|---|
@@ -1090,7 +1184,7 @@ Every open room in them declares a catchment and no basis. `node src/homes/check
 | family | 36 | 36 | 7,820 m² | 144.8 m² |
 | elder | 31 | 31 (plus 1 warning, as before) | 4,570 m² | 142.8 m² |
 
-This is expected. docs/homes/abundance-brief.md tells the architects how to redo the floors.
+This was expected; docs/homes/abundance-brief.md told the architects how to redo the floors, and all four now check with 0 errors.
 
 ## Worked example
 
@@ -1136,4 +1230,5 @@ the ground, 196 m² of rooms off the landing on each of four floors, and 386 m²
 - Sightlines are cast in plan: sill heights, balcony fronts, furniture and trees are ignored, and a view down to a court from an upper floor is the plan projection with the number of levels noted.
 - The sun study is solar noon (and whole hours at the equinox), flat roofs, no trees. Private terraces are reported by orientation only.
 - Walls are not checked against the structural grid; free-standing columns are drawn in outline so that off-grid plans show.
-- On the page: a floor plan on a phone still falls back to a numbered key when rooms are small; the zoom buttons zoom about the centre of the sheet.
+- On the page: a floor plan on a phone still falls back to a numbered key when rooms are small; the zoom buttons zoom about the centre of the sheet (double-click or pinch zooms about a point).
+- The cross-building check compares long-tail venue ids only: two buildings with different ids of the same family (two kinds of workshop) read as different.

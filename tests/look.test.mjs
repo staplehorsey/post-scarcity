@@ -46,14 +46,16 @@ test('households follow the people per household and the share living alone', ()
   assert.deepEqual(householdList(8, { pph: PPH, onePersonShare: ONE, seed: 9 }), householdList(8, { pph: PPH, onePersonShare: ONE, seed: 9 }), 'deterministic');
 });
 
-test('every map form plans with no validator error (but the tolerated open-room basis) and no broken home, the same every time, within the time limit', () => {
+test('every map form plans with no validator error at all and no broken home, the same every time, within the time limit', () => {
   for (const r of RECS) {
     const c = cityContract(r, r.card);
     const t = performance.now();
     const a = planCity(c);
     const ms = performance.now() - t;
     assert.ok(a.ok, `${r.id}: ${JSON.stringify(a.tries)}`);
-    assert.deepEqual(a.report.errors.filter((e) => !TOLERATED.has(e.rule)), [], `${r.id}: validator errors`);
+    assert.equal(TOLERATED.size, 0, 'no validator rule is tolerated');
+    assert.deepEqual(a.report.errors, [], `${r.id}: validator errors`);
+    assert.ok(a.plan.venues.length >= 3 && a.plan.venues.every((v) => v.holds && Number.isInteger(v.level)), `${r.id}: the venues are listed with what they hold`);
     assert.ok(a.classes.every((h) => h.cls !== 'broken'), `${r.id}: a broken home`);
     assert.equal(a.plan.floors, r.floors, `${r.id}: floors as on the card`);
     assert.equal(a.plan.homes, a.plan.homesPerFloor * a.plan.dwellingFloors, `${r.id}: homes`);

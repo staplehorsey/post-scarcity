@@ -636,7 +636,7 @@ const H1 = [0, 1, 2, 3].map((k) => homeWing(k, 1));
 // rooms (warm pool 30 bathers, hot pool and plunge 8, sauna 8, rest room 6; changing and the Changing Places room counted in)
 const HALLP = [[P0, P0], [37.8, P0], [37.8, 35.4], [45, 35.4], [45, 37.8], [P0, 37.8]];
 const BR = { cp: rect(P0, 37.8, 3.6, 5.4), chA: rect(36, 37.8, 4.8, 5.4), chB: rect(40.8, 37.8, 4.8, 5.4), hot: rect(45.6, 37.8, 4.2, 5.4), pool: rect(P0, 43.2, 21.6, 10.8), sauna: rect(45, P0, 4.8, 5.4), rest: rect(49.8, P0, 4.2, 10.8) };
-const bathOpen = tail('sauna', 45);
+const bathOpen = tail('bath-house', 45);
 const home1 = floor({
   id: 'home1', name: 'First floor: homes and the bath house', levels: 1, height: 3.6, access: 'residents', serves: 'floor',
   description: `${homeDescription(1)} In the middle of the court the bath house, 45 bathers at once: a warm pool with a ramp and a hoist, a hot pool and a cold plunge, a sauna and a rest room, two changing rooms and a Changing Places room. Neighbours come up the pavilion stair from the Long Table’s foyer; residents cross the four glass bridges from their own landings and have the baths to themselves from seven to nine every morning and after eight at night.`,
@@ -779,7 +779,7 @@ const wingSE = turn(0, {
   spaces: [
     space('cafe', 'cafe', R0.cafe, { name: 'Café', occupancy: 70, ...REST, note: 'On the corner of the square from seven: one of the house’s two restaurants', host: 'Residents and neighbours, turn about; robots wash up' }),
     space('loom', 'studio', R0.loom, { name: 'Loom room', occupancy: 16, ...tail('textile-loom', 25), note: '25 looms and machines: six floor looms, table looms, sewing machines; every one can be worked from a chair', host: 'The weavers, Mondays and Thursdays' }),
-    space('repair', 'workshop', R0.repair, { name: 'Clock and instrument repair', occupancy: 16, ...tail('electronics-lab', 25), note: '25 benches at sitting height, with lamps, lenses and soldering stations: clocks, radios, violins, toasters', host: 'The menders: bring it on Wednesday, collect it on Saturday' }),
+    space('repair', 'workshop', R0.repair, { name: 'Clock and instrument repair', occupancy: 16, ...tail('clock-repair', 25), note: '25 benches at sitting height, with lamps, lenses and soldering stations: clocks, radios, violins, toasters', host: 'The menders: bring it on Wednesday, collect it on Saturday' }),
     space('print', 'workshop', R0.print, { name: 'Print shop', occupancy: 12, ...tail('print-shop', 8), note: '8 presses: two letterpress, a proofing press, risographs; type cases at standing and seated height. Posters for the square', host: 'The compositors’ club' }),
     space('shop', 'shop', shopPoly, { name: 'Corner grocer', ...GROCER, note: 'Bread, milk, stamps, seeds; a swap shelf at the back. One whole corner grocer of the city model', host: 'The grocer; robots stock the shelves at night' }),
     space('wcs', 'toilets', R0.wcs, { name: 'Toilets', zone: 'public', label: 'WCs' }),

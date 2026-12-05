@@ -1529,7 +1529,9 @@ export function validateBuilding(b, opts = {}) {
       const seats = fl.furniture.filter((it) => it.lib.seat).map((it) => centroid(it.poly));
       let far = 0;
       for (const s of fl.spaces) if (s.walk && s.cat === 'circulation') for (const part of s.parts) for (const pt of [...part, centroid(part)]) { let m = Infinity; for (const q of seats) m = Math.min(m, dist(pt, q)); far = Math.max(far, m); }
-      if (far > RULES.seatSpacing / 2 + 0.05) W('seat-spacing', `on ${fl.name} parts of the route are ${isFinite(far) ? round(far, 1) + ' m' : 'any distance'} from a seat; put a bench or chair at least every ${RULES.seatSpacing} m along corridors, galleries and landings`, `floor ${fl.id}`);
+      // a seat every seatSpacing m along a route leaves no point more than half that from one: the limit tested is seatSpacing / 2, and the
+      // message says so (it read "21.8 m from a seat ... at least every 30 m", which looked like a warning under its own limit)
+      if (far > RULES.seatSpacing / 2 + 0.05) W('seat-spacing', `on ${fl.name} parts of the route are ${isFinite(far) ? round(far, 1) + ' m' : 'any distance'} from the nearest seat, more than ${RULES.seatSpacing / 2} m: a bench or chair at least every ${RULES.seatSpacing} m along corridors, galleries and landings leaves nobody more than ${RULES.seatSpacing / 2} m from one`, `floor ${fl.id}`);
     }
   }
 

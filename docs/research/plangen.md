@@ -73,12 +73,79 @@ Every function is pure and deterministic from the spec; nothing but `app.js` and
 5. **Storeys.** Level 0: entrances and open rooms. Then club floors (as many as the 185.81 m² per household needs),
    then dwelling floors, then a roof of gardens and solar. Lift cars from the toolkit's `liftsRequired`. A stepped
    tower keeps the indoor plate constant and gives lower tiers deeper garden decks (the roof of the tier below).
-6. **Two tiers of shared rooms** (HOMES_SPEC, "Two kinds of shared space"). Residents' rooms come from the toolkit's
-   demand model (`proposeProgramme`, high scenario) and sit on the top club floor and the dwelling-floor landings;
-   everything else is open rooms on the ground floor and the floors above it, none on a floor with front doors. Each
-   open room declares `serves: { people, walkMinutes }`; the generator does not copy the services model but asks the
-   toolkit's own `tierReport` and scales each catchment until the venue "fits" (at most three rounds). In the harness
-   about three quarters of the shared area comes out open, a quarter residents'.
+6. **Three kinds of shared room** (phase H6 of the toolkit, `venues.js`; HOMES_SPEC.md, "The 2,000 sq ft is kept:
+   supply-led abundance"). The 185.81 m² a household is supply, and every open room says what it is. See
+   "Shared floors under phase H6" below.
+
+### Shared floors under phase H6 (`venues.js`, 2026-12-05)
+
+Until this pass every open room declared its own catchment (`serves: { people, walkMinutes }`, scaled until the
+toolkit's demand model said it "fits"), and every generated building failed the toolkit's `open-basis` rule; the map
+tolerated that rule so "Look inside" still drew. The rule is no longer tolerated (`TOLERATED` in `city.js` is empty):
+a building with any validator error is not shown.
+
+**What a building gets.** `venueProgramme()` builds one list per building, seeded from its id:
+
+- **Residents' rooms**: the toolkit's programme maths (`proposeProgramme`, high scenario), as before, on the top shared
+  floor and downwards.
+- **City-model venues** (`basis: 'demand'`): whole standard venues from `blockVenues()`, never more of a kind than the
+  block's list allows (`floor(perBlock)`): a restaurant (or two or three: each room a restaurant of its own, "Canteen",
+  "Noodle bar"...), a corner grocer on the street (four buildings in five), and by size a nursery, a community hall and
+  workshop, a quiet hall or an indoor play hall; a primary school only in towers with over 26,000 m² to place. A venue
+  is cut into rooms of about 300 m² and its `count` is what was drawn (0.85 to 1.25 of `count` × the standard indoor
+  area); one that cannot be finished (one venue in one of 21 sample map buildings) becomes residents' rooms rather
+  than a fraction of a venue.
+- **The long tail** (`basis: 'abundance'`): seeded assortments from `pickVenues(seed, area, constraints)`. The first two
+  rounds draw from a seeded half of the catalogue, so two neighbours (each planned alone, from its own id) do not start
+  from the same venues; later rounds may take the rest. Each venue is drawn for the capacity its
+  room actually holds: the room is cut first, then `fitCapacity` picks the capacity whose standard area is nearest
+  (inside 0.86 to 1.24, a margin inside the validator's band). A room that cannot hold the planned venue (too big,
+  too small, too short for its minimum dimensions) takes the first unused catalogue venue that fits it.
+- **What is left** goes to more city-model venues (restaurants at most six), and last to residents' common rooms
+  (`meta.padding` says how many m²). A venue no floor can take (a goods venue when the ground floor is full, a tall one
+  when the double-height floor is) is given back and the next pick fills its area. Up to 40 storeys the common rooms
+  are 0 to 6% of the shared area (21 sample map buildings). **The catalogue runs out in the tallest towers**: 50 to 59
+  long-tail venues are drawn, and 24 to 27% of a 64-storey tower's shared area, 35 to 48% of an 81-storey one's, is
+  residents' common rooms. That is the shortfall the lead's ruling asks to report, not a design: what limits it is the
+  one ground floor (every venue that needs goods access or a street door stands there) and the size of the catalogue.
+  Those towers need a goods lift, a larger catalogue (or the higher maxima for making, film, ice and hall sports the
+  ruling allows), or a civic building beside them.
+
+| Map building | Long-tail venues | City-model venues | Common rooms (padding) | Double-height floor |
+|---|---|---|---|---|
+| 8 storeys | 10 to 15 | 1 to 2 | 0 to 2% | no |
+| 14 storeys | 21 to 25 | 2 to 3 | 0 to 3% | yes |
+| 24 storeys | 35 to 39 | 3 to 4 | 0 to 1% | yes |
+| 40 storeys | 39 to 41 | 6 | 3 to 6% | yes |
+| 64 storeys | 50 to 57 | 6 to 7 | 24 to 27% | yes (a second one is allowed per eight shared floors) |
+| 81 storeys | 55 to 59 | 6 to 7 | 35 to 48% | yes |
+
+Six neighbours on the map (ids 20.5.1 to 20.5.6, 10 to 40 storeys) share 8 to 16 of their 20 to 42 long-tail venues
+with the one before (16 of 29 for two 18-storey towers side by side). Neighbours are planned independently, from their
+own ids, so the generator cannot exclude a neighbour's venues; the seeded half of the catalogue in the first rounds
+keeps two mid-size towers apart on about half their venues, and a tower that needs most of the catalogue shares most
+of it with anyone. (A first version drew the same half for every building: FNV-1a's lowest bit is only the parity of
+the characters. The hash now ends with a mixing step.)
+
+**The catalogue's rules the generator honours.** Each shared floor is a floor type of its own (no repeated club-floor
+runs: a venue on a repeated floor type would be several venues), named by what is on it ("Bowling alley and the test
+kitchen", "Ground floor: gallery, the restaurant and 5 more"; "(double height)" where it is). Shared floors are 4.3 m
+(3.7 m clear: a dwelling floor stays 3.6 m), the ground floor 5.6 m (5.0 m clear: foundry, boat shed, stone yard, black box, bouldering fit). A
+venue that needs more (squash, padel, badminton, trampoline, circus, film stage, planetarium) makes the lowest free
+club floor **double height** (8.6 m, 8.0 m clear); the cutaway draws it as a thicker slab in a darker tone and cuts
+its walls twice as high. The top shared floor stands under the homes and the one below it under the residents' guest
+rooms: both are **quiet** (no moderate or high hazard, nothing that needs a buffer floor); every shared floor declares
+an isolating floor, so 'acoustic' venues stand anywhere. A venue that needs **goods access** or a street door stands on
+the ground floor (a generated core has no goods lift; the square city plate has a single lift core). Moderate and
+high-hazard venues are their own fire compartment. Roof and civic venues are never chosen.
+
+**Furnishing.** `furnishVenue` in `furnish.js` has a rule for every catalogue venue (lanes, courts, benches, kilns,
+looms, tanks, screens and seat banks, counted from the capacity, at most 16 of a kind), turned a quarter for deep
+narrow rooms, with a label once per kind of thing. Symbols the toolkit adds are used when present (`fume.cupboard`,
+`court.squash`, `dome`, `enlarger` were there at this writing) and the rule falls back to library pieces otherwise.
+
+**The explorer** lists the building's venues under the plans ("What the shared floors hold": level, name, what it holds,
+"8 lanes", "12 benches"), and a click goes to that floor. The rail names shared floors by what is on them.
 
 ### b. Home layout (`home.js`)
 
@@ -148,8 +215,8 @@ Sheet of all of them: `tests/out/plangen-archetypes.png`.
 panel of 11 real plots for each household both ways round, validates and scores each fit, and writes a sheet of
 furnished plans. A design agent adds a file and one line in `archetypes/index.js`; the engine is not touched.
 
-**Shared floors.** Club floors and the ground floor now cut no room narrower than one 6.6 m bay of the band (about
-80 to 100 m²), so a floor is a few large rooms, a hall and a sky garden rather than a row of 40 m² cells.
+**Shared floors.** Residents' rooms are never narrower than one 6.6 m bay of the band (about 80 to 100 m²); a venue
+room is never under 3.4 × the band depth (about 40 to 50 m²), and catalogue venues too small for that are not drawn.
 
 ### c. Furnishing (`furnish.js`)
 
@@ -176,28 +243,38 @@ plans; every run reports both scores on whatever plans it made. Final runs 2026-
 `tests/out/plangen-harness.json` (current engine) and `tests/out/plangen-harness-sameplans.json` (the plans as the
 designers left them, chosen by the old score, judged by both).
 
-| | Archetype engine, third review |
-|---|---|
-| Buildings that produced a plan | 352 of 352 |
-| No validator error, as generated | 300 (85.2%) |
-| No validator error, after repair | 340 (96.6%) |
-| Homes within 1% of 418.06 m² | 99.9% (two strip-plan homes on the blob, after repair) |
-| Habitable rooms without a window | 0 |
-| Living rooms lit from two sides (validator's test) | 98.5% |
+| | Archetype engine, third review | Phase H6 shared floors (2026-12-05) |
+|---|---|---|
+| Buildings that produced a plan | 352 of 352 | 352 of 352 |
+| No validator error, as generated | 300 (85.2%), not counting `open-basis` (every building failed it) | 305 (86.6%), every rule counted |
+| No validator error, after repair | 340 (96.6%), the same | 341 (96.9%) |
+| Homes within 1% of 418.06 m² | 99.9% (two strip-plan homes on the blob, after repair) | 99.9% |
+| Homes broken / would live there | 0.1% / 73.5% | 0.1% / 73.5% (the homes are unchanged) |
+| Habitable rooms without a window | 0 | 0 |
+| Living rooms lit from two sides (validator's test) | 98.5% | 98.5% |
 | Plate area inside homes on a dwelling floor | 52% |
 
 ### Pass rate per rule (errors), before and after repair
 
-| Rule | Buildings failing before | after |
-|---|---|---|
-| `commons-area` (185.81 m² ± 2%) | 30 | 2 |
-| `unreachable` | 13 | 0 |
-| `room-blocked` | 13 | 0 |
-| `common-path` (shared room needs a second door) | 8 | 8 |
-| `home-escape` | 6 | 0 |
-| `assembly-exits` | 1 | 0 |
-| `programme-undersized` | 1 | 1 |
-| `private-area` (418.06 m² ± 1%) | 0 | 2 |
+| Rule | Buildings failing before | after | Phase H6 (2026-12-05): before | after |
+|---|---|---|---|---|
+| `open-basis` (an open room with no basis) | 352 | 352 | 0 | 0 |
+| any other H6 rule (`abundance-*`, `demand-*`) | | | 1 (`abundance-variety`: 6 venues from 3 families) | 0 |
+| `commons-area` (185.81 m² ± 2%) | 30 | 2 | 24 | 0 |
+| `unreachable` | 13 | 0 | 13 | 0 |
+| `room-blocked` | 13 | 0 | 13 | 0 |
+| `common-path` (shared room needs a second door) | 8 | 8 | 8 | 8 |
+| `home-escape` | 6 | 0 | 6 | 0 |
+| `assembly-exits` | 1 | 0 | 0 | 0 |
+| `programme-undersized` | 1 | 1 | 2 | 1 |
+| `private-area` (418.06 m² ± 1%) | 0 | 2 | 0 | 2 |
+
+The `programme-undersized` left (an enlarged city rectangle, 12 storeys) is a sky garden judged as the building's only
+play space for its children; `common-path` is unchanged (one shared room on the enlarged city plate). Two faults of
+the shared-room door rule showed up with the new venues and were fixed: a room for over 500 people put its three exits
+evenly along the corridor wall, closer together than a third of its diagonal (now the two farthest points and the
+others between), and a room posted for 49 people because its two doors were too close was posted for 500 again by
+the exit-width step.
 
 **Clean before repair.** On the designers' tree it was 82.7% on this matrix (291 buildings; 81.8% before they
 started), not the 79 to 80% reported, which I could not reproduce on the full matrix. One engine fault did cost
@@ -340,7 +417,17 @@ plots), **drums** (round, cityRound: the fan and loft homes score under 70 on sh
 
 Planning a whole building (all floors, homes, furniture, both schema forms): **median 314 ms, 95th percentile 0.70 s**
 in the final run (the second review measured 342 ms and 0.76 s on the same matrix). `validateBuilding`: median 0.49 s,
-95th percentile 1.2 s. Repair: 95th percentile 1.6 s, worst 12.9 s. So: **planning is fast enough to do on a click;
+95th percentile 1.2 s. Repair: 95th percentile 1.6 s, worst 12.9 s.
+
+With the phase H6 shared floors (2026-12-05) the harness measures planning at median 307 ms, 95th percentile 654 ms;
+validation median 497 ms, 95th percentile 1.08 s; repair 95th percentile 1.7 s, worst 11.8 s. **The map's "Look
+inside"** (`planCity`: generate, validate, repair if needed), on 30 map buildings of 8 to 81 storeys and every form, in
+Node on this two-core machine after the worker's warm-up plan: **median 1.00 s, 95th percentile 1.55 s, worst 1.57 s**
+(1.63 s and 1.79 s on a busier run), none failed (the same 30 before this pass, with `open-basis` tolerated: median 0.94 s, 95th percentile 1.15 s). The
+test suite's six records run 0.56 to 1.0 s each. The cost of the pass is validation: every shared floor is now a
+floor type of its own (up to 19 in a 64-storey tower, against 7 before), and the walk test runs once per floor type.
+Two things kept it under the 2.5 s budget: the club-floor count is estimated from two tries and scanned upward from
+the estimate (two or three builds instead of four to six), and a venue gets at most 16 pieces of a kind of furniture. So: **planning is fast enough to do on a click;
 validating is not something to do for every building in the city.**
 
 ## 4. What fails

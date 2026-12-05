@@ -298,6 +298,71 @@ const DRAW = {
   'rack.cargo': (w, d) => rep(2, (i) => G(`translate(${n(0.2 + i * (w / 2))} 0.1)`, cargoBike(0.9, d - 0.2))).join('') + L(0, 0.05, w, 0.05) + rep(3, (i) => C((i * w) / 2, 0.05, 0.05, 'fs')).join(''),
   'bike.cargo': (w, d) => cargoBike(w, d),
   'pram.park': (w, d) => R(0, 0, w, d, 0, 'fd') + rep(Math.max(1, Math.floor(w / 0.75)), (i, a) => G(`translate(${n(((i + 0.5) / a.length) * w - 0.3)} ${n(d - 1.05)})`, DRAW.pram ? DRAW.pram(0.6, 1.0) : R(0, 0, 0.6, 1.0, 0.1))).join('') + L(0, 0.06, w, 0.06),
+  // ---------------- phase H6 venue symbols (SCHEMA.md, "Venue symbols")
+  // bowling lane: pinsetter box at the back, pin deck with the ten pins, gutters, the target arrows and dots, the foul line, the approach
+  'bowling.lane': (w, d) => {
+    const ps = Math.min(2.6, d * 0.1), deck = ps + 0.9, foul = d - Math.min(4.6, d * 0.18), g = Math.min(0.24, w * 0.14);
+    let s = R(0, 0, w, d, 0, 'fl') + R(0, 0, w, ps, 0, 'fs') + L(0.15, ps * 0.5, w - 0.15, ps * 0.5, 'fd') + R(g, ps, w - 2 * g, foul - ps, 0, 'fu') + L(g, deck, w - g, deck, 'fl');
+    const sp = (w - 2 * g) / 5, cx = w / 2;
+    for (let r = 0; r < 4; r++) for (let k = 0; k <= r; k++) s += C(cx + (k - r / 2) * sp, deck - 0.12 - (3 - r) * sp * 0.866, Math.min(0.06, sp * 0.3), 'fs');
+    const arr = foul - 4.6;
+    for (let k = 0; k < 7; k++) { const x = g + ((k + 0.5) / 7) * (w - 2 * g); s += P(`M${n(x)} ${n(arr - Math.abs(k - 3) * 0.3)}l-0.05 0.12h0.1Z`, 'fl'); }
+    s += L(0, foul, w, foul, 'ac2') + R(0, foul, w, d - foul, 0, 'fs') + rep(4, (k) => C(w * (0.2 + 0.2 * k), foul + 0.6, 0.025, 'fl')).join('');
+    return s;
+  },
+  // lab bench: worktops both sides of a service spine with taps, a sink at one end, stools along the long sides
+  'lab.bench': (w, d) => R(0, 0.35, w, d - 0.7, 0.02) + L(0.05, d / 2, w - 0.05, d / 2, 'fd') + R(w - 0.8, d / 2 - 0.25, 0.6, 0.5, 0.05, 'fl') + C(w - 0.5, d / 2, 0.04, 'fl')
+    + rep(Math.max(1, Math.floor((w - 0.9) / 0.75)), (i) => C(0.4 + i * 0.75, d / 2, 0.035, 'fs')).join('')
+    + rep(Math.max(1, Math.floor(w / 0.75)), (i) => C(0.38 + i * 0.75, 0.17, 0.15) + C(0.38 + i * 0.75, d - 0.17, 0.15)).join(''),
+  // fume cupboard: carcass, the sash (dashed: it slides), the work surface and the duct rising from the top
+  'fume.cupboard': (w, d) => R(0, 0, w, d) + R(0.08, 0.08, w - 0.16, d - 0.28, 0, 'fl') + L(0.04, d - 0.12, w - 0.04, d - 0.12, 'fd') + C(w / 2, 0.25, 0.14, 'fs') + L(w / 2 - 0.1, 0.15, w / 2 + 0.1, 0.35, 'fl'),
+  // microscope bench: a bench with microscopes (stage, eyepieces) and a stool at each
+  'microscope.bench': (w, d) => { const k = Math.max(1, Math.floor(w / 0.8)); let s = R(0, 0, w, Math.min(d, 0.75), 0.02); for (let i = 0; i < k; i++) { const x = (i + 0.5) * (w / k); s += R(x - 0.12, 0.1, 0.24, 0.22, 0.02, 'fl') + C(x, 0.42, 0.07, 'fl') + C(x - 0.05, 0.55, 0.03, 'fs') + C(x + 0.05, 0.55, 0.03, 'fs'); } return s; },
+  // milling machine: base, the table with T-slots and its handwheels, the head over it
+  mill: (w, d) => R(0, 0, w, d) + R(0.1, d * 0.45, w - 0.2, d * 0.3, 0, 'fl') + rep(3, (i) => L(0.15, d * (0.52 + i * 0.08), w - 0.15, d * (0.52 + i * 0.08), 'fh')).join('') + C(w / 2, d * 0.28, Math.min(w, d) * 0.18, 'fs')
+    + C(0.06, d * 0.6, 0.08, 'fl') + C(w - 0.06, d * 0.6, 0.08, 'fl'),
+  // CNC and robot-arm cell: the fence (dashed), an interlocked gate in front, the robot base and arm, the machine bed it tends
+  'robot.cell': (w, d) => R(0, 0, w, d, 0, 'fd') + R(0.3, 0.3, w * 0.55, d * 0.35, 0.03) + rep(4, (i) => L(0.4, 0.45 + i * d * 0.07, 0.2 + w * 0.55, 0.45 + i * d * 0.07, 'fh')).join('')
+    + C(w * 0.66, d * 0.62, 0.32, 'fs') + P(`M${n(w * 0.66)} ${n(d * 0.62)}L${n(w * 0.5)} ${n(d * 0.42)}L${n(w * 0.4)} ${n(d * 0.38)}`, 'fl') + C(w * 0.4, d * 0.38, 0.08, 'fl')
+    + L(w * 0.35, d, w * 0.65, d, 'ac2') + P(`M${n(w * 0.35)} ${n(d)}A${n(w * 0.3)} ${n(w * 0.3)} 0 0 1 ${n(w * 0.65)} ${n(d - w * 0.3)}`, 'fd'),
+  // letterpress: the bed and the inking disc of a platen, the cylinder across a proofing press
+  'press.print': (w, d) => R(0, 0, w, d, 0.03) + R(0.12, 0.12, w * 0.55, d - 0.24, 0, 'fl') + rep(4, (i) => L(0.16, 0.2 + i * (d - 0.4) / 3, w * 0.55 + 0.08, 0.2 + i * (d - 0.4) / 3, 'fh')).join('')
+    + R(w * 0.72, 0.06, 0.16, d - 0.12, 0.06, 'fs') + C(w * 0.8, d / 2, 0.06, 'fl'),
+  // enlarger: baseboard, the column at the back, the head (a lens circle), the easel on the board
+  enlarger: (w, d) => R(0, 0, w, d) + R(w / 2 - 0.06, 0.04, 0.12, 0.12, 0, 'fs') + C(w / 2, d * 0.42, 0.13, 'fl') + C(w / 2, d * 0.42, 0.05, 'fs') + R(0.15, d * 0.5, w - 0.3, d * 0.4, 0, 'fd'),
+  // brewing vessel (mash tun, kettle or fermenter): the shell, the manway, the agitator and the outlet
+  'brew.tun': (w, d) => C(w / 2, d / 2, w / 2) + C(w / 2, d / 2, w / 2 - 0.06, 'fl') + C(w / 2, d * 0.3, 0.14, 'fl') + L(w / 2 - 0.2, d / 2, w / 2 + 0.2, d / 2, 'fl') + C(w / 2, d / 2, 0.04, 'fs') + R(w / 2 - 0.05, d - 0.02, 0.1, 0.16, 0.02, 'fs'),
+  // archery lane: the shooting line in front, metre ticks, the target boss 3 m from the back (the netting)
+  'archery.lane': (w, d) => { const t = Math.min(3, d * 0.15); let s = R(0, 0, w, d, 0, 'fd') + L(0, 0.05, w, 0.05, 'fh') + L(0, d, w, d, 'ac2') + L(w / 2, t + 0.6, w / 2, d - 0.2, 'fh');
+    for (let m = 5; m < d - t; m += 5) s += L(0.1, d - m, 0.3, d - m, 'fl') + L(w - 0.3, d - m, w - 0.1, d - m, 'fl');
+    return s + G(`translate(0 ${n(t)})`, DRAW['archery.target'](w, 0.6)); },
+  // archery target: the stand and the boss seen from above, the face toward the front with its rings
+  'archery.target': (w, d) => R(0.1, 0, w - 0.2, d * 0.5, 0.04) + P(`M0.1 ${n(d * 0.5)}L${n(w / 2)} ${n(d)}L${n(w - 0.1)} ${n(d * 0.5)}`, 'fl') + rep(3, (i) => L(0.2 + i * 0.05, d * 0.5 - 0.02 - i * 0.04, w - 0.2 - i * 0.05, d * 0.5 - 0.02 - i * 0.04, 'ac2')).join(''),
+  // competition trampoline: the frame, the bed with its cross, padded end decks
+  'trampoline.bed': (w, d) => R(0, d * 0.12, w, d * 0.76, 0.06) + R(0.35, d * 0.12 + 0.35, w - 0.7, d * 0.76 - 0.7, 0.04, 'fl') + L(w / 2, d * 0.5 - 0.3, w / 2, d * 0.5 + 0.3, 'fl') + L(w / 2 - 0.3, d * 0.5, w / 2 + 0.3, d * 0.5, 'fl')
+    + R(0, 0, w, d * 0.12, 0, 'fs') + R(0, d * 0.88, w, d * 0.12, 0, 'fs'),
+  // squash court markings: the front wall at the back (and its tin), the short line, the half-court line and the two service boxes
+  'court.squash': (w, d) => { const sh = d * (5.44 / 9.75), bx = w * (1.6 / 6.4); return R(0, 0, w, d, 0, 'fl') + R(0, 0, w, 0.12, 0, 'fs') + L(0, sh, w, sh, 'ac2') + L(w / 2, sh, w / 2, d, 'ac2') + R(0, sh, bx, bx, 0, 'fl') + R(w - bx, sh, bx, bx, 0, 'fl') + L(0, d - 0.04, w, d - 0.04, 'fd'); },
+  // billiard table: cushion rail, cloth, six pockets, the baulk line and the D
+  'billiard.table': (w, d) => { const r = 0.09; let s = R(0, 0, w, d, 0.07) + R(0.12, 0.12, w - 0.24, d - 0.24, 0, 'lawn'); for (const [x, y] of [[0.12, 0.12], [w - 0.12, 0.12], [0.12, d / 2], [w - 0.12, d / 2], [0.12, d - 0.12], [w - 0.12, d - 0.12]]) s += C(x, y, r, 'fs');
+    const by = d - 0.12 - (d - 0.24) * 0.21; return s + L(0.12, by, w - 0.12, by, 'fl') + P(`M${n(w / 2 - 0.3)} ${n(by)}A0.3 0.3 0 0 0 ${n(w / 2 + 0.3)} ${n(by)}`, 'fl') + C(w / 2, (d) * 0.25, 0.03, 'fl'); },
+  // climbing wall line: the wall (a heavy line with holds and its volumes), the impact matting in front of it (dashed)
+  'climbing.line': (w, d, it, rnd) => R(0, 0.2, w, d - 0.2, 0, 'rug') + R(0, 0.2, w, d - 0.2, 0, 'fd') + R(0, 0, w, 0.2, 0, 'fs')
+    + rep(Math.round(w * 1.5), () => C(0.1 + rnd() * (w - 0.2), 0.06 + rnd() * 0.1, 0.035, 'fl')).join('') + rep(Math.max(1, Math.round(w / 3)), (i) => P(`M${n(0.8 + i * 3)} 0.2l0.4 0.35l0.4 -0.35`, 'fl')).join(''),
+  // telescope: the pier, the tube, the counterweight
+  telescope: (w, d) => C(w / 2, d / 2, Math.min(w, d) * 0.22, 'fs') + R(w / 2 - 0.08, 0.06, 0.16, d * 0.62, 0.06) + L(w / 2, d / 2, w / 2, d - 0.08, 'fl') + C(w / 2, d - 0.12, 0.07, 'fl'),
+  // observatory dome: the ring, the shutter slit, the pier at the centre
+  dome: (w, d) => C(w / 2, d / 2, w / 2) + C(w / 2, d / 2, w / 2 - 0.12, 'fl') + R(w / 2 - 0.45, 0.1, 0.9, d / 2 - 0.1, 0, 'fd') + G(`translate(${n(w / 2 - 0.6)} ${n(d / 2 - 0.6)})`, DRAW.telescope(1.2, 1.2)),
+  // cinema seats: stepped rows of wide seats with arms; the screen is at the back (north), the aisle at one side
+  'seats.cinema': (w, d) => { const rows = Math.max(1, Math.floor(d / 1.1)), k = Math.max(1, Math.floor((w - 1.2) / 0.6)); let s = '';
+    for (let j = 0; j < rows; j++) { const y = j * (d / rows); s += L(0, y, w, y, 'fh'); for (let i = 0; i < k; i++) { const x = 1.2 + i * 0.6; s += R(x + 0.05, y + 0.35, 0.5, 0.5, 0.06) + R(x + 0.05, y + 0.75, 0.5, 0.1, 0.03, 'fs') + L(x, y + 0.35, x, y + 0.85, 'fl'); } }
+    return s + chevronsX(0.6, d); },
+  // simulator rig: the seat, the wheel and pedals, three screens in an arc at the back
+  'sim.rig': (w, d) => R(0.05, 0.05, w - 0.1, d - 0.1, 0.06, 'fd') + P(`M0.05 0.4Q${n(w / 2)} -0.05 ${n(w - 0.05)} 0.4`, 'fs') + R(w / 2 - 0.22, d * 0.55, 0.44, 0.7, 0.14) + R(w / 2 - 0.18, d * 0.58, 0.36, 0.18, 0.06, 'fl')
+    + E(w / 2, d * 0.42, 0.17, 0.05, 'fl') + R(w / 2 - 0.15, d * 0.22, 0.3, 0.12, 0.02, 'fl'),
+  // golf simulator bay: the impact screen at the back, the projector, the hitting mat and tee, the safety line
+  'sim.golf': (w, d) => R(0, 0, w, d, 0, 'fd') + R(0.2, 0.25, w - 0.4, 0.08, 0, 'fs') + L(0.2, 0.55, w - 0.2, 0.55, 'fh') + R(w / 2 - 0.75, d * 0.55, 1.5, 1.5, 0, 'lawn') + C(w / 2 + 0.3, d * 0.55 + 0.75, 0.04, 'fl')
+    + R(w / 2 - 0.15, d - 0.9, 0.3, 0.2, 0.03, 'fl') + L(0.2, d * 0.55 + 1.9, w - 0.2, d * 0.55 + 1.9, 'ac2'),
 };
 function robotBody(cx, cy, r) {
   return R(cx - r, cy - r * 0.85, r * 2, r * 1.7, r * 0.55) + R(cx - r * 0.7, cy - r * 0.5, r * 1.4, r * 0.62, r * 0.3, 'fl') + C(cx - r * 0.34, cy - r * 0.2, r * 0.13, 'ac2') + C(cx + r * 0.34, cy - r * 0.2, r * 0.13, 'ac2')

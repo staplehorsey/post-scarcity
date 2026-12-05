@@ -17,7 +17,7 @@
 // Scenario names are the same in both models: 'low' | 'central' | 'high'. Plain data and pure functions; no DOM.
 import { SERVICES, REF, catchmentRadiusKm } from '../data/services.js';
 import { venuesNeeded, multiplierOf } from '../services.js';
-import { ROOMS, COMFORT, SCENARIOS, BUDGET, useOf, requiredArea, capacityOf, programmeReport, reportLines } from './programme.js';
+import { ROOMS, COMFORT, SCENARIOS, BUDGET, useOf, requiredArea, capacityOf, programmeReport, reportLines, whyParts, sharedWhys, whyNotesHtml } from './programme.js';
 import { checkOpen, drawnLabel, baseName } from './abundance.js';
 
 const byId = Object.fromEntries(SERVICES.map((s) => [s.id, s]));
@@ -217,7 +217,7 @@ export function tierReport(model, opts = {}) {
   const buildingVenues = new Set([...floorVenues.values()].flatMap((s) => [...s]));
   for (const { fl, sp } of legacyRooms) {
     const use = useOf(sp), V = use ? VENUE_OF[use] : null, R = use ? ROOMS[use] : null;
-    const row = { floor: fl.id, floorName: fl.name, id: sp.id, name: sp.name, use, drawn: sp.area, n: fl.n, why: sp.programmeWhy || null };
+    const row = { floor: fl.id, floorName: fl.name, id: sp.id, name: sp.name, use, drawn: sp.area, n: fl.n, why: sp.programmeWhy || null, whyFrom: sp.programmeWhy ? sp.programmeWhyFrom || 'room' : null };
     if (V && V.residentsOnly) out.errors.push({ ...row, msg: `${sp.name} (${sp.id}) is a ${R.label.toLowerCase()}: a residents' room by nature, not an open one` });
     // a support room (changing, kitchen, backstage) joins the venue it serves: on its floor first, else anywhere in the building
     let effUse = use, support = false;
@@ -249,7 +249,7 @@ export function tierReport(model, opts = {}) {
       people: pool.c.people, walkMinutes: pool.c.walkMinutes, minutes: pool.c.minutes, mode: pool.c.mode, within: pool.c.within, perVenue: pool.c.perVenue, source: pool.c.source, levelNote: pool.c.levelNote, overCatchment: pool.c.over,
       visitsDay: dem.visitsDay, peakVisits: dem.peakDay, unit: dem.unit, m2PerVisit: dem.m2PerVisit ?? null, util: dem.util, required: dem.required, band: dem.band, low, high, ratio,
       capacity: u.capacity, crushCapacity: u.crush, utilAvg: u.avg, utilPeak: u.peak, status: u.status, average: u.average, peakDay: u.peakDay, verdict,
-      why: pool.rows.map((r) => r.why).find(Boolean) || null, fillsAt: dem.perHead > 0 ? Math.round(pool.drawn / dem.perHead) : null, standardM2: dem.standardM2 ?? null,
+      why: pool.rows.map((r) => r.why).find(Boolean) || null, ...whyParts(pool.rows), fillsAt: dem.perHead > 0 ? Math.round(pool.drawn / dem.perHead) : null, standardM2: dem.standardM2 ?? null,
     });
   }
   out.open.sort((a, b) => b.drawn - a.drawn);
@@ -290,13 +290,15 @@ export function tierText(t) {
   if (t.residents && t.residents.groups.length) {
     L.push(`  residents' rooms, sized at HIGH demand for the people who live here (band ${COMFORT.under.value} to ${COMFORT.over.value} x need)`);
     L.push(`    ${pad('room', 44)} ${pad('serves', 30)} ${'peak'.padStart(6)} ${'need m2'.padStart(8)} ${'drawn m2'.padStart(8)} ${'ratio'.padStart(6)}  verdict`);
-    for (const r of reportLines(t.residents)) L.push(`    ${pad(r.room, 44)} ${pad(r.serves, 30)} ${num(r.users, 6)} ${num(r.required)} ${num(r.drawn)} ${String(Math.round(r.absoluteRatio * 100) / 100).padStart(6)}  ${r.verdict}${r.why ? ' (by choice: ' + r.why + ')' : ''}`);
+    for (const r of reportLines(t.residents)) L.push(`    ${pad(r.room, 44)} ${pad(r.serves, 30)} ${num(r.users, 6)} ${num(r.required)} ${num(r.drawn)} ${String(Math.round(r.absoluteRatio * 100) / 100).padStart(6)}  ${r.verdict}${r.whyOwn ? ' (by choice: ' + r.whyOwn + ')' : ''}`);
+    for (const q of sharedWhys(reportLines(t.residents))) L.push(`    by choice, for ${q.where}: ${q.why}`);
   }
   if (t.open.length) {
     L.push('  open rooms, sized for their catchment at central demand (the services model where it has the venue type)');
     L.push(`    ${pad('venue', 40)} ${pad('catchment', 26)} ${'avg day'.padStart(8)} ${'peak day'.padStart(8)} ${'holds'.padStart(7)} ${'need m2'.padStart(8)} ${'drawn m2'.padStart(8)} ${'use avg'.padStart(8)} ${'use peak'.padStart(8)}  status`);
-    for (const v of t.open) L.push(`    ${pad(roomName(v), 40)} ${pad(catchText(v), 26)} ${num(v.visitsDay)} ${num(v.peakVisits)} ${num(v.capacity, 7)} ${num(v.required)} ${num(v.drawn)} ${pc(v.utilAvg).padStart(8)} ${pc(v.utilPeak).padStart(8)}  ${v.status} (average day ${v.average}, peak day ${v.peakDay})${v.verdict === 'fits' ? '' : ', ' + v.verdict}${v.why ? ' (by choice: ' + v.why + ')' : ''}${v.basis === 'programme' ? ' [time budget]' : ''}`);
+    for (const v of t.open) L.push(`    ${pad(roomName(v), 40)} ${pad(catchText(v), 26)} ${num(v.visitsDay)} ${num(v.peakVisits)} ${num(v.capacity, 7)} ${num(v.required)} ${num(v.drawn)} ${pc(v.utilAvg).padStart(8)} ${pc(v.utilPeak).padStart(8)}  ${v.status} (average day ${v.average}, peak day ${v.peakDay})${v.verdict === 'fits' ? '' : ', ' + v.verdict}${v.whyOwn ? ' (by choice: ' + v.whyOwn + ')' : ''}${v.basis === 'programme' ? ' [time budget]' : ''}`);
   }
+  for (const q of sharedWhys(t.open)) L.push(`    by choice, for ${q.where}: ${q.why}`);
   for (const v of t.unsized) L.push(`    ${pad(v.name, 40)} ${f0(v.drawn)} m2 open, not judged: ${v.reason}`);
   if (t.demand.length) {
     L.push('  neighbourhood venues from the city model (whole standard venues of the block\'s list; catchment from the model)');
@@ -342,9 +344,9 @@ export function tierHtml(t, { id = 'b' } = {}) {
     for (const r of rows) {
       const m = Math.max(r.drawn, r.required, 1e-9), wd = Math.max(1, Math.round((r.drawn / m) * 100)), wb = Math.max(1, Math.round((r.required / m) * 100));
       h += `<tr><th scope="row">${escH(r.room)}</th><td>${escH(r.serves)}</td><td class="num">${f0(r.users)} <small>${escH(r.unit)}</small></td><td class="num">${f0(r.required)}</td><td class="num">${f0(r.drawn)}</td>`
-        + `<td><span class="prog__bars" role="img" aria-label="drawn ${f0(r.drawn)} square metres, need ${f0(r.required)}"><i class="d tier-residents" style="width:${wd}%"></i><i class="s" style="width:${wb}%"></i></span></td><td><span class="prog__v ${cls(r.verdict)}">${escH(r.verdict)}</span> <small>&times;${Math.round(r.absoluteRatio * 100) / 100}${r.why ? ' · by choice: ' + escH(r.why) : ''}</small></td></tr>`;
+        + `<td><span class="prog__bars" role="img" aria-label="drawn ${f0(r.drawn)} square metres, need ${f0(r.required)}"><i class="d tier-residents" style="width:${wd}%"></i><i class="s" style="width:${wb}%"></i></span></td><td><span class="prog__v ${cls(r.verdict)}">${escH(r.verdict)}</span> <small>&times;${Math.round(r.absoluteRatio * 100) / 100}${r.whyOwn ? ' · by choice: ' + escH(r.whyOwn) : ''}</small></td></tr>`;
     }
-    h += '</tbody></table></div>';
+    h += '</tbody></table></div>' + whyNotesHtml(rows);
   }
   if (t.demand.length) {
     h += `<h4 class="tiers__h4"><span class="sw tier-demand"></span>Neighbourhood venues, from the city model</h4><div class="table-scroll" tabindex="0" role="region" aria-label="Neighbourhood venues from the city model"><table class="sched prog__table tiers__table"><caption>Whole standard venues from the services model's list for a block (everyone within a 5-minute walk). The catchment is the model's share for each venue, not a figure the architect chose.</caption><thead><tr><th scope="col">Venue</th><th scope="col">Holds</th><th scope="col" class="num">Standard</th><th scope="col" class="num">Drawn</th><th scope="col">From the model</th><th scope="col">Verdict</th></tr></thead><tbody>`;
@@ -373,10 +375,10 @@ export function tierHtml(t, { id = 'b' } = {}) {
       h += `<tr><th scope="row">${escH(roomName(v))}${v.basis === 'programme' ? ' <span class="tag" title="the city model has no venue of this kind: sized from the time budget">time budget</span>' : ''}<small class="tiers__what">${escH(v.basis === 'services' ? v.holds || v.label : ROOMS[v.use].label)}</small></th>`
         + `<td>${escH(catchText(v))}<small class="tiers__what">${escH(v.source)}</small></td><td class="num">${f0(v.visitsDay)} <small>${escH(v.basis === 'services' ? 'visits' : 'at the peak hour')}</small></td><td class="num">${f0(v.peakVisits)}</td><td class="num">${f0(v.capacity)}</td><td class="num">${f0(v.required)}</td><td class="num">${f0(v.drawn)}</td>`
         + `<td><span class="util" role="img" aria-label="average day ${pc(v.utilAvg)} of comfortable capacity, peak day ${pc(v.utilPeak)}"><i class="util__peak ${cls(v.peakDay)}" style="width:${wp.toFixed(1)}%"></i><i class="util__avg" style="width:${wa.toFixed(1)}%"></i><i class="util__tick" style="left:${tick.toFixed(1)}%"></i></span><small class="util__n">${pc(v.utilAvg)} · ${pc(v.utilPeak)}</small></td>`
-        + `<td><span class="prog__v ${cls(v.status)}">${escH(v.status)}</span>${v.verdict !== 'fits' ? ` <small>${escH(v.verdict)}, &times;${Math.round(v.ratio * 100) / 100}</small>` : ''}${v.why ? `<small> · by choice: ${escH(v.why)}</small>` : ''}</td></tr>`;
+        + `<td><span class="prog__v ${cls(v.status)}">${escH(v.status)}</span>${v.verdict !== 'fits' ? ` <small>${escH(v.verdict)}, &times;${Math.round(v.ratio * 100) / 100}</small>` : ''}${v.whyOwn ? `<small> · by choice: ${escH(v.whyOwn)}</small>` : ''}</td></tr>`;
     }
     for (const v of t.unsized) h += `<tr><th scope="row">${escH(v.name)}</th><td>${v.people ? f0(v.people) + ' people' : ''}</td><td class="num">–</td><td class="num">–</td><td class="num">–</td><td class="num">–</td><td class="num">${f0(v.drawn)}</td><td></td><td><small>not judged: ${escH(v.reason)}</small></td></tr>`;
-    h += '</tbody></table></div>';
+    h += '</tbody></table></div>' + whyNotesHtml(t.open);
   }
   return h + '</div>';
 }

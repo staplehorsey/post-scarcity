@@ -1098,8 +1098,8 @@ gadd(inS('w1', {
 // ---- south wing, under the park wing (no home above or below): the family bath house and the bowling alley
 gadd(inS('s2', {
   spaces: [
-    space('pool', 'pool', [rect(0, 0, 20.8, C), rect(20.8, 0, 10.4, 4.8)], { name: 'Family bath house: the learner pool', note: 'A warm 13 x 7 m pool with a ramp and steps, a sauna for the grown-ups; swimming lessons for the under-eights; forty-five bathers at once', host: 'Swimming teachers; a lifeguard whenever it is open', occupancy: 45, ...LONG('sauna', 45) }),
-    space('changing', 'changing', rect(20.8, 4.8, 10.4, 7.2), { name: 'Changing', note: 'Family cubicles, a changing bench, showers: for the pool, the trampolines and the wall', occupancy: 16, ...LONG('sauna', 45) }),
+    space('pool', 'pool', [rect(0, 0, 20.8, C), rect(20.8, 0, 10.4, 4.8)], { name: 'Family bath house: the learner pool', note: 'A warm 13 x 7 m pool with a ramp and steps, a sauna for the grown-ups; swimming lessons for the under-eights; forty-five bathers at once', host: 'Swimming teachers; a lifeguard whenever it is open', occupancy: 45, ...LONG('learner-pool', 45) }),
+    space('changing', 'changing', rect(20.8, 4.8, 10.4, 7.2), { name: 'Changing', note: 'Family cubicles, a changing bench, showers: for the pool, the trampolines and the wall', occupancy: 16, ...LONG('learner-pool', 45) }),
     space('poolplant', 'plant', rect(20.8, 12.0, 10.4, 2.4), { name: 'Pool plant', note: 'Filters, heat, the chemical store; a robot door off the square hall' }),
   ],
   doors: [

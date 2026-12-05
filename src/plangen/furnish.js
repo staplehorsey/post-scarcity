@@ -10,6 +10,7 @@ import { FURNITURE } from '../homes/schema.js';
 import { largestRect, frameMatrix, toFrame, dist } from './poly.js';
 import { frameAt } from './zoning.js';
 import { sharedEdges } from '../homes/geom.js';
+import { VENUE_BY_ID } from '../homes/abundance.js';
 
 const INSET = 0.09;
 
@@ -64,6 +65,7 @@ export function session(rc, doors = [], rnd = Math.random, opts = {}) {
     if (o.w != null) it.w = o.w;
     if (o.d != null) it.d = o.d;
     if (o.tag) it.tag = o.tag;
+    if (o.label) it.label = o.label;
     items.push(it);
     if (!free) {
       solid.push({ x, y, w, h, kind });
@@ -489,7 +491,9 @@ const SHARED = {
   toilets: (S) => { S.tryAlong('W', 'wc.row', [0.2], { front: 0.9 }) || S.tryAlong('N', 'wc.row', [0.2], { front: 0.9 }); S.tryAlong('E', 'wc.accessible', [0.2, -0.2], {}) || S.tryAlong('S', 'wc.accessible', [-0.2, 0.2], {}); },
 };
 function grid(S, kind, dx, dy, margin, max = 40, o = {}) {
-  const lib = FURNITURE[kind];
+  const lib0 = FURNITURE[kind];
+  if (!lib0) return;
+  const lib = { w: o.w ?? lib0.w, d: o.d ?? lib0.d };
   const nx = Math.max(0, Math.floor((S.rc.W - 2 * margin - lib.w) / dx) + 1), ny = Math.max(0, Math.floor((S.rc.H - 2 * margin - lib.d) / dy) + 1);
   const x0 = (S.rc.W - ((nx - 1) * dx + lib.w)) / 2, y0 = (S.rc.H - ((ny - 1) * dy + lib.d)) / 2;
   let n = 0;
@@ -508,3 +512,179 @@ export function furnishShared(type, rc, doors, rnd) {
   return S.items;
 }
 export { dist as _dist };
+
+// ---------------------------------------------------------------- venues (phase H6): furnished so the room reads as what it is
+
+/** The first kind the furniture library has (the toolkit may add symbols later: they are used when present, never required). */
+const pick = (...kinds) => kinds.find((k) => FURNITURE[k]) || null;
+const lbl = (s) => ({ label: s });
+/**
+ * n strips along the long side of the room: lanes, pistes, ranges, cages. len: the strip's length (m), w: its width, gap between.
+ * kind: a library piece drawn at that size (free pieces need no clearance). Returns how many were placed.
+ */
+function strips(S, n, kind, len, w, gap, o = {}) {
+  const long = S.rc.W >= S.rc.H, L = long ? S.rc.W : S.rc.H, Wd = long ? S.rc.H : S.rc.W;
+  const ln = Math.min(len, L - 2.4), pitch = w + gap;
+  const k = Math.max(0, Math.min(n, Math.floor((Wd - 1.6 + gap) / pitch)));
+  const off = (Wd - (k * pitch - gap)) / 2, start = o.end === 'far' ? L - ln - 0.6 : 0.6;
+  let placed = 0;
+  for (let i = 0; i < k; i++) {
+    const across = off + i * pitch;
+    const lab = o.label ? `${o.label} ${i + 1}` : undefined;
+    if (long ? S.put(kind, start, across, 0, { w: ln, d: w, free: true, label: lab }) : S.put(kind, across, start, 90, { w: ln, d: w, free: true, label: lab })) placed++;
+  }
+  return { placed, long, ln, start, k, off, pitch };
+}
+/** n courts (or rings, mats, stages) of cw x cd along the room, turned to fit. */
+function courts(S, n, cw, cd, kind, label) {
+  const long = S.rc.W >= S.rc.H, L = long ? S.rc.W : S.rc.H, Wd = long ? S.rc.H : S.rc.W;
+  // a court's long side across the room if it fits, else along it
+  let a = Math.max(cw, cd), b = Math.min(cw, cd), along = b, across = a;
+  if (a > Wd - 0.8) { along = a; across = b; }
+  if (across > Wd - 0.4) { const s = (Wd - 0.6) / across; across *= s; along *= s; }
+  const k = Math.max(1, Math.min(n, Math.floor((L - 0.8) / (along + 0.8))));
+  const x0 = (L - (k * along + (k - 1) * 0.8)) / 2, y0 = (Wd - across) / 2;
+  for (let i = 0; i < k; i++) {
+    const x = x0 + i * (along + 0.8), o = { w: long ? along : across, d: long ? across : along, free: true, label: k > 1 ? `${label} ${i + 1}` : label };
+    if (long) S.put(kind, x, y0, 0, o); else S.put(kind, y0, x, 0, o);
+  }
+  return k;
+}
+/** A grid of n pieces, labelled. */
+// at most 16 of a kind: the drawing reads with fewer, and every piece costs the validator's walk test
+const many = (S, kind, n, dx, dy, margin = 1.0, o = {}) => grid(S, kind, dx, dy, Math.min(margin, Math.max(0.5, (S.rc.H - (o.d ?? FURNITURE[kind]?.d ?? 1)) / 2 - 0.05)), Math.min(16, n), o);
+const along = (S, wall, kind, n, step, o = {}) => { let c = 0; for (let i = 0; i < 40 && c < n; i++) if (S.against(wall, kind, 0.6 + i * step, o)) c++; return c; };
+
+const VENUE_RULES = {
+  // ---- making
+  'machine-shop': (S, c) => { along(S, 'N', pick('lathe', 'workbench'), Math.ceil(c / 3), 2.6, { label: 'Lathe', front: 0.9 }); many(S, pick('mill', 'tablesaw'), Math.ceil(c / 3), 2.8, 3.0, 1.4, lbl('Mill')); along(S, 'S', 'workbench', Math.ceil(c / 3), 2.6, { front: 0.9 }); S.tryAlong('W', 'toolwall', [0.6, 'c'], {}); },
+  'fab-lab': (S) => { S.tryAlong('N', 'printer', [0.8], { label: 'Laser cutter', front: 1.0 }); S.tryAlong('N', 'printer', [3.0], { label: '3D printers', front: 1.0 }); S.tryAlong('N', pick('cnc', 'workbench'), [5.2], { label: 'CNC router', front: 1.0 }); many(S, 'table.dining6', 4, 3.6, 3.4, 1.6, lbl('Build table')); S.tryAlong('E', 'shelves', [0.6, 'c'], {}); },
+  'robot-cell': (S, c) => { for (let i = 0; i < c; i++) { const x = 1.0 + i * 4.8; if (x + 4 > S.rc.W) break; S.put('guardrail', x, 1.0, 0, { w: 3.6 }); S.put(pick('robot.arm', 'robot'), x + 1.5, 2.2, 0, { label: 'Robot arm' }); S.put(pick('cnc', 'workbench'), x + 0.8, 3.6, 0, { label: 'CNC' }); } S.tryAlong('S', 'workbench', [0.8, 3.2], { front: 0.9 }); },
+  foundry: (S, c) => { along(S, 'N', pick('furnace', 'kiln'), c, 2.4, { label: 'Furnace', front: 1.5 }); S.put('sandpit', S.rc.W / 2 - 1.5, S.rc.H / 2 - 1.2, 0, { label: 'Sand moulds' }); S.tryAlong('S', 'workbench', [0.8, 3.2], { label: 'Fettling', front: 0.9 }); },
+  'glass-hot-shop': (S, c) => { S.tryAlong('N', pick('furnace', 'kiln'), [0.8], { label: 'Furnace', front: 1.5 }); S.tryAlong('N', pick('furnace', 'kiln'), [3.0], { label: 'Glory hole', front: 1.5 }); S.tryAlong('N', 'kiln', [5.2], { label: 'Annealer', front: 1.2 }); many(S, 'workbench', c, 3.4, 3.0, 1.6, lbl('Gaffer’s bench')); },
+  pottery: (S, c) => { many(S, 'wheel', Math.ceil(c / 2), 1.8, 2.0, 1.2, lbl('Wheel')); S.tryAlong('S', 'workbench', [0.8, 3.0, 5.2], { front: 0.9 }); S.tryAlong('E', 'kiln', [0.8], { label: 'Kiln', front: 1.0 }); S.tryAlong('W', 'shelves', [0.8], { label: 'Drying' }); },
+  woodshop: (S, c) => { S.put('tablesaw', S.rc.W / 2 - 0.6, S.rc.H / 2 - 0.6, 0, { label: 'Table saw', pad: 1.2 }); along(S, 'N', 'workbench', Math.ceil(c / 2), 2.6, { front: 0.9 }); along(S, 'S', 'workbench', Math.floor(c / 2), 2.6, { front: 0.9 }); S.tryAlong('W', 'lathe', [0.8], { label: 'Lathe', front: 0.9 }); S.tryAlong('E', 'toolwall', [0.6], {}); },
+  'textile-loom': (S, c) => { many(S, 'loom', Math.ceil(c / 2), 2.2, 2.4, 1.0, lbl('Loom')); along(S, 'S', 'sewing', Math.floor(c / 2), 1.6, { front: 0.8 }); },
+  'electronics-lab': (S, c) => { many(S, 'workbench', c, 2.6, 2.2, 1.0, lbl('Bench')); S.tryAlong('W', 'shelves', [0.8], { label: 'Parts' }); },
+  'clock-repair': (S, c) => many(S, 'desk', c, 2.2, 2.4, 1.0, lbl('Bench')),
+  'bike-workshop': (S, c) => { many(S, pick('bike.stand', 'bike'), c, 2.0, 3.0, 1.2, lbl('Stand')); S.tryAlong('N', 'toolwall', [0.6], {}); S.tryAlong('S', 'bikerack', [0.8], {}); },
+  boatyard: (S, c) => { strips(S, c, 'path', 9, 3.0, 2.0, { label: 'Hull on the stocks' }); S.tryAlong('S', 'workbench', [0.8, 3.2], { front: 0.9 }); },
+  'food-production': (S, c) => { for (let i = 0; i < c; i++) S.tryAlong('N', 'counter', [0.6 + i * 5.2], { w: 4.4, label: 'Production line', front: 1.2 }); S.tryAlong('S', 'oven.deck', [0.8], { front: 1.0 }); S.tryAlong('E', 'fridge', [0.6], {}); many(S, 'island', 2, 4, 3, 2.2, lbl('Packing')); },
+  brewery: (S, c) => { many(S, pick('fermenter', 'raintank'), Math.max(3, Math.ceil(c / 2)), 2.4, 2.6, 1.2, lbl('Fermenter')); S.tryAlong('N', 'counter', [0.8], { label: 'Brewhouse', front: 1.0 }); },
+  'print-shop': (S, c) => { many(S, pick('press', 'printer'), c, 2.6, 2.6, 1.2, lbl('Press')); S.tryAlong('S', 'drawingtable', [0.8, 3.0], {}); S.tryAlong('W', 'shelves', [0.8], { label: 'Type cases' }); },
+  jewellery: (S, c) => many(S, 'desk', c, 2.2, 2.4, 1.0, lbl('Bench')),
+  forge: (S, c) => { along(S, 'N', 'fireplace', c, 3.0, { label: 'Forge', front: 1.5 }); many(S, pick('anvil', 'stove'), c, 3.0, 3.0, 2.2, lbl('Anvil')); },
+  'leather-upholstery': (S, c) => { many(S, 'workbench', c, 3.0, 2.4, 1.0, lbl('Bench')); S.tryAlong('S', 'sewing', [0.8], {}); },
+  bookbinding: (S, c) => { many(S, 'drawingtable', c, 2.4, 2.4, 1.0, lbl('Bench')); S.tryAlong('N', pick('press', 'printer'), [0.8], { label: 'Press' }); },
+  'stone-yard': (S, c) => many(S, pick('banker', 'workbench'), c, 3.2, 3.2, 1.4, lbl('Banker')),
+  'drone-cage': (S, c) => { courts(S, c, 8, 6, 'court.multi', 'Flight cage'); },
+  // ---- science
+  'chem-lab': (S, c) => { many(S, pick('lab.bench', 'bench.lab', 'workbench'), Math.ceil(c / 2), 2.6, 2.4, 1.2, lbl('Lab bench')); S.tryAlong('N', pick('fumehood', 'fume.cupboard', 'cupboard'), [0.6, 2.2], { label: 'Fume cupboard', front: 1.0 }); S.tryAlong('W', 'sink', [0.8], { label: 'Eye wash' }); S.tryAlong('E', 'cupboard', [0.6], { label: 'Chemical store' }); },
+  'bio-lab': (S, c) => { many(S, pick('lab.bench', 'bench.lab', 'workbench'), Math.ceil(c / 2), 2.6, 2.4, 1.2, lbl('Lab bench')); S.tryAlong('N', pick('fumehood', 'cupboard'), [0.6], { label: 'Safety cabinet', front: 1.0 }); S.tryAlong('E', 'fridge', [0.6], { label: 'Incubator' }); },
+  'physics-lab': (S, c) => { many(S, pick('lab.bench', 'workbench'), Math.ceil(c / 2), 2.6, 2.4, 1.2, lbl('Optics bench')); S.tryAlong('W', 'shelves', [0.8], {}); },
+  'materials-lab': (S, c) => { along(S, 'N', pick('press', 'printer'), c, 2.6, { label: 'Test rig', front: 1.0 }); many(S, 'workbench', 3, 3.0, 2.6, 1.6, lbl('Bench')); },
+  hydroponics: (S, c) => many(S, 'herbbed.high', c, 1.8, 3.4, 1.0, lbl('Rack')),
+  microscopy: (S, c) => many(S, 'desk', c, 2.0, 2.4, 1.0, lbl('Microscope')),
+  'radio-room': (S, c) => many(S, 'desk', c, 2.0, 2.4, 1.0, lbl('Radio desk')),
+  'planetarium-small': (S) => { const d = Math.min(S.rc.W, S.rc.H) - 1.2; S.put(pick('dome', 'trampoline'), (S.rc.W - d) / 2, (S.rc.H - d) / 2, 0, { w: d, d, free: true, label: 'Dome' }); },
+  'aquarium-lab': (S, c) => { many(S, 'pool', c, 2.6, 2.0, 1.0, { w: 1.8, d: 0.9, label: 'Tank' }); S.tryAlong('S', 'workbench', [0.8], {}); },
+  // ---- play and sport
+  bowling: (S, c) => { const r = strips(S, c, pick('bowling.lane', 'lane.bowling', 'path'), 23.0, 1.6, 0.3, { label: 'Lane' }); const n = r.k; for (let i = 0; i < Math.ceil(n / 2); i++) { const across = r.off + i * 2 * r.pitch; if (r.long) S.put('bench', r.start + 0.2, across, 270, { free: true }); } S.tryAlong(r.long ? 'E' : 'S', 'counter', ['c'], { label: 'Shoes and balls' }); },
+  squash: (S, c) => courts(S, c, 6.4, 9.75, pick('court.squash', 'court.multi'), 'Court'),
+  padel: (S, c) => courts(S, c, 10, 20, pick('court.padel', 'court.multi'), 'Court'),
+  badminton: (S, c) => courts(S, c, 6.1, 13.4, pick('court.badminton', 'court.multi'), 'Court'),
+  'table-tennis': (S, c) => many(S, 'pingpong', c, 5.0, 7.0, 2.0, lbl('Table')),
+  bouldering: (S) => { along(S, 'N', 'climbing.wall', 6, 6.2, {}); S.put('mat', 0.8, 1.4, 0, { w: Math.max(2, S.rc.W - 1.6), d: 2.4, free: true, label: 'Crash mats' }); S.tryAlong('S', 'bench', [0.8, 'c'], {}); },
+  'golf-sims': (S, c) => { for (let i = 0; i < c; i++) { const x = 0.6 + i * 5.2; if (x + 4.5 > S.rc.W) break; S.put('screen', x + 0.25, 0.3, 0, { label: 'Bay' }); S.put('mat', x + 1.5, 3.0, 0, { w: 1.5, d: 1.5, free: true }); } S.tryAlong('S', 'sofa.3', [0.8], {}); },
+  archery: (S, c) => { strips(S, c, 'path', 22, 1.6, 0.6, { label: 'Lane' }); },
+  trampoline: (S, c) => many(S, 'trampoline', c, 4.0, 4.0, 1.2, {}),
+  esports: (S, c) => many(S, 'desk', c, 1.8, 2.4, 1.0, lbl('Station')),
+  billiards: (S, c) => many(S, 'pooltable', c, 4.6, 5.6, 1.6, lbl('Table')),
+  'skate-bowl': (S, c) => courts(S, c, 16, 12, pick('skate.bowl', 'court.multi'), 'Bowl'),
+  dojo: (S, c) => courts(S, c, 14, 14, pick('mat.dojo', 'mat'), 'Tatami'),
+  boxing: (S, c) => { courts(S, c, 6.1, 6.1, pick('ring.boxing', 'court.multi'), 'Ring'); S.tryAlong('S', 'gym.rack', [0.8], {}); S.tryAlong('S', 'weights', [3.4], {}); },
+  fencing: (S, c) => strips(S, c, 'path', 14, 2.0, 1.2, { label: 'Piste' }),
+  'dance-studio': (S) => { along(S, 'N', 'mirrorwall', 6, 4.2, {}); along(S, 'S', 'barre', 6, 3.4, {}); S.put('mat', 1.2, 1.4, 0, { w: Math.max(2, S.rc.W - 2.4), d: Math.max(1.5, S.rc.H - 3.2), free: true, label: 'Sprung floor' }); },
+  'roller-rink': (S) => { S.put('mat', 1.0, 1.0, 0, { w: S.rc.W - 2, d: S.rc.H - 2, free: true, label: 'Rink' }); },
+  'batting-cages': (S, c) => strips(S, c, 'path', 20, 3.6, 0.6, { label: 'Net' }),
+  circus: (S) => { S.put('mat', 1.2, 1.2, 0, { w: Math.max(2, S.rc.W / 2), d: Math.max(2, S.rc.H - 3), free: true, label: 'Aerial rig' }); S.put('trampoline', S.rc.W - 4.2, 1.2, 0, {}); },
+  'mini-golf': (S, c) => { many(S, 'path', Math.ceil(c / 2), 7.0, 3.2, 1.0, { w: 6.0, d: 1.2, free: true, label: 'Hole' }); },
+  'escape-rooms': (S, c) => { for (let i = 1; i < c; i++) S.put('cubicle.partition', (S.rc.W * i) / c, 0.2, 90, { w: S.rc.H - 2, free: true }); many(S, 'set.table', c, S.rc.W / c, 4, 1.4, lbl('Room')); },
+  'vr-arena': (S) => courts(S, 1, 8, 8, 'mat', 'VR floor'),
+  'board-games': (S, c) => { many(S, 'table.dining4', c, 2.6, 2.8, 1.0, {}); S.tryAlong('N', 'shelves', [0.8, 3.0], { label: 'Games' }); },
+  'model-railway': (S, c) => many(S, 'table.long', c, 5.0, 4.0, 1.4, lbl('Layout')),
+  'spin-studio': (S, c) => many(S, 'gym.bike', c, 1.4, 1.9, 1.0, {}),
+  'learner-pool': (S) => { S.put('pool', 1.0, 1.2, 0, { w: Math.min(12, S.rc.W - 2.5), d: Math.min(7, S.rc.H - 3), label: 'Learner pool' }); },
+  // ---- arts
+  'recording-studio': (S) => { S.tryAlong('N', pick('mixing.desk', 'desk'), [0.8], { label: 'Control room' }); S.put('drums', S.rc.W - 3, 1.0, 0, {}); S.put('piano.upright', S.rc.W - 3.2, S.rc.H - 2.4, 180, {}); },
+  'band-rooms': (S, c) => { for (let i = 0; i < c; i++) S.put('drums', 0.8 + i * (S.rc.W / c), 0.8, 0, { label: `Room ${i + 1}` }); },
+  'practice-rooms': (S, c) => many(S, 'piano.upright', c, 3.0, 3.0, 1.0, lbl('Room')),
+  'black-box': (S) => { S.put('stage', 1.0, 1.0, 0, { w: Math.min(10, S.rc.W - 2), d: Math.min(8, S.rc.H / 2), label: 'Stage' }); S.put('seats.bank', 1.0, S.rc.H - Math.min(6, S.rc.H / 2.5) - 0.8, 0, { w: Math.min(10, S.rc.W - 2), d: Math.min(6, S.rc.H / 2.5), free: true }); },
+  cinema: (S) => { S.tryAlong('N', 'screen', ['c'], { gap: 0.3, w: Math.min(8, S.rc.W - 2) }); S.put('seats', 1.0, Math.max(2.8, S.rc.H * 0.35), 0, { w: S.rc.W - 2, d: Math.max(2, S.rc.H * 0.55), free: true }); },
+  darkroom: (S, c) => { along(S, 'N', pick('enlarger', 'desk'), c, 2.0, { label: 'Enlarger' }); S.tryAlong('S', 'counter', [0.8], { label: 'Wet bench' }); },
+  gallery: (S) => { for (let x = 3; x < S.rc.W - 3; x += 6) S.put('set.flat', x, S.rc.H / 2 - 0.15, 0, { free: true, label: 'Hanging wall' }); S.put('bench', S.rc.W / 2 - 0.8, S.rc.H - 2.4, 0, {}); },
+  'film-stage': (S) => { S.put('stage', 1.0, 1.0, 0, { w: Math.min(12, S.rc.W - 2), d: Math.min(10, S.rc.H - 2.5), label: 'Sound stage' }); S.put('set.flat', 1.4, 1.2, 0, { free: true }); S.put('set.door', 4.0, 1.2, 0, { free: true }); },
+  'painting-studio': (S, c) => many(S, 'easel', c, 1.8, 2.0, 1.0, {}),
+  'puppet-theatre': (S) => { S.put('stage', S.rc.W / 2 - 2, 0.8, 0, { w: 4, d: 2.4, label: 'Puppet booth' }); S.put('seats', 1.0, 4.0, 0, { w: S.rc.W - 2, d: Math.max(2, S.rc.H - 5.5), free: true }); },
+  'choir-room': (S) => { S.put('piano.grand', 1.0, 1.0, 0, {}); S.put('seats', 3.2, 1.2, 0, { w: Math.max(3, S.rc.W - 4.4), d: Math.max(2, S.rc.H - 2.6), free: true }); },
+  'podcast-booths': (S, c) => many(S, pick('booth', 'desk'), c, 2.6, 2.8, 1.0, lbl('Booth')),
+  karaoke: (S, c) => { for (let i = 0; i < c; i++) { const x = 0.6 + i * (S.rc.W / c); S.put('sofa.corner', x, 0.8, 0, { label: `Room ${i + 1}` }); } },
+  'drama-studio': (S) => { S.put('mat', 1.0, 1.0, 0, { w: S.rc.W - 2, d: Math.max(2, S.rc.H - 3.4), free: true, label: 'Floor' }); S.tryAlong('S', 'costume.rail', [0.8, 3.0], {}); },
+  // ---- food and social
+  'test-kitchen': (S, c) => { for (let i = 0; i < Math.ceil(c / 2); i++) S.tryAlong('N', 'counter', [0.6 + i * 3.0], { label: 'Station', front: 1.1 }); S.tryAlong('S', 'range', [0.8, 2.4], { front: 1.0 }); S.tryAlong('E', 'fridge', [0.6], {}); many(S, 'island', 2, 4.0, 3.2, 2.4, {}); },
+  'supper-club': (S, c) => { S.tryAlong('N', 'kitchen.pass', [0.8], { front: 1.2 }); many(S, 'table.long', Math.ceil(c / 10), 4.6, 3.4, 1.4, {}); },
+  'tea-house': (S, c) => { S.tryAlong('N', 'counter', [0.8], { label: 'Tea bar' }); many(S, 'table.round', Math.ceil(c / 4), 3.0, 3.0, 1.2, {}); },
+  'bakery-school': (S, c) => { S.tryAlong('N', 'oven.deck', [0.8, 3.0], { front: 1.2 }); many(S, 'workbench', Math.ceil(c / 2), 3.0, 2.6, 1.4, lbl('Bench')); },
+  'wine-cellar': (S, c) => { along(S, 'N', 'shelves', 4, 2.1, { label: 'Racks' }); many(S, 'table.round', Math.ceil(c / 6), 3.0, 3.0, 2.2, {}); },
+  roastery: (S, c) => { along(S, 'N', pick('roaster', 'kiln'), c, 2.4, { label: 'Roaster', front: 1.0 }); S.tryAlong('S', 'bar.counter', [0.8], { label: 'Cupping' }); },
+  'ferment-kitchen': (S, c) => { along(S, 'N', 'counter', Math.ceil(c / 2), 3.0, { front: 1.0 }); along(S, 'S', 'shelves', 3, 2.2, { label: 'Crocks' }); },
+  // ---- quiet and care
+  'reading-room': (S, c) => { walls(S, 'bookshelf'); many(S, 'table.dining6', Math.ceil(c / 6), 3.6, 3.4, 1.4, {}); S.tryAlong('S', 'armchair', [1.0, 2.2], {}); },
+  'writing-room': (S, c) => many(S, 'desk', c, 2.0, 2.4, 1.0, lbl('Carrel')),
+  sauna: (S, c) => { const n = Math.max(1, Math.ceil(c / 12)); for (let i = 0; i < n; i++) { S.tryAlong('N', 'sauna.tier', [0.6 + i * 4.2], { label: i ? undefined : 'Sauna' }); S.tryAlong('N', 'sauna.stove', [3.2 + i * 4.2], {}); } S.tryAlong('E', 'plunge', [0.8], { label: 'Cold plunge' }); S.tryAlong('W', 'shower', [0.6, 1.8], {}); many(S, 'lounger', Math.ceil(c / 3), 1.3, 2.6, 1.2, {}); },
+  'float-rooms': (S, c) => many(S, 'pool', c, 3.6, 3.4, 1.0, { w: 2.4, d: 1.5, label: 'Float tank' }),
+  chapel: (S) => { S.put('seats', 1.2, 2.2, 0, { w: Math.max(3, S.rc.W - 2.4), d: Math.max(2, S.rc.H - 3.4), free: true }); S.tryAlong('N', 'plant', [0.6], {}); },
+  'listening-room': (S) => { S.tryAlong('N', pick('speaker', 'stove'), [0.8, -0.8], { label: 'Speaker' }); S.put('sofa.3', S.rc.W / 2 - 1.1, S.rc.H / 2, 0, {}); S.put('armchair', S.rc.W / 2 - 2.4, S.rc.H / 2 + 0.2, 0, {}); },
+  hammam: (S, c) => { S.put('hottub', 1.2, 1.2, 0, { label: 'Warm pool' }); along(S, 'N', 'sauna.bench', 3, 2.8, {}); many(S, 'massage', Math.ceil(c / 3), 1.6, 2.6, 1.4, { label: 'Scrub table' }); },
+  'bath-house': (S) => { S.put('pool', (S.rc.W - 8) / 2, 1.4, 0, {}); S.tryAlong('S', 'lounger', [1.0, 2.2, 3.4], {}); S.put('hottub', S.rc.W - 3.4, S.rc.H - 3.4, 0, {}); },
+  'nap-room': (S, c) => many(S, 'bed.single', c, 1.6, 2.8, 1.0, lbl('Pod')),
+  // ---- growing
+  'mushroom-room': (S, c) => many(S, 'shelves', c, 2.4, 1.6, 1.0, lbl('Rack')),
+  'seed-library': (S, c) => { along(S, 'N', 'cupboard', Math.ceil(c / 2), 1.5, { label: 'Cabinet' }); many(S, 'table.dining6', 1, 3, 3, 2, {}); },
+  aquaponics: (S, c) => { many(S, 'pool', c, 3.0, 4.0, 1.0, { w: 1.8, d: 1.2, label: 'Fish tank' }); },
+  'potting-shed': (S, c) => { along(S, 'N', 'workbench', c, 2.6, { front: 0.9 }); S.tryAlong('S', 'shelves', [0.8], {}); },
+  'winter-garden': (S, c) => grid(S, 'herbbed', 2.4, 3.6, 1.4, c),
+};
+const FAMILY_RULES = { making: (S) => walls(S, 'workbench', 0.9), science: (S) => grid(S, 'workbench', 2.6, 2.4, 1.2, 12), play: (S) => grid(S, 'mat', 2.4, 3.0, 1.0, 12, { free: true }), arts: (S) => grid(S, 'easel', 1.8, 2.0, 1.0, 12),
+  food: (S) => { S.tryAlong('N', 'counter', [0.6], { front: 1.0 }); grid(S, 'table.dining6', 3.6, 3.4, 1.4, 6); }, quiet: (S) => grid(S, 'armchair', 2.4, 2.4, 1.0, 12), nature: (S) => grid(S, 'herbbed.high', 2.2, 3.4, 1.0) };
+/** City-model venues: the toolkit's own shared-room rules, by room type. */
+const DEMAND_RULES = { grocery: (S) => { walls(S, 'shelves', 0.7); S.tryAlong('S', 'reception', ['c'], { label: 'Till', front: 1.0 }); grid(S, 'market.stall', 4.4, 3.8, 1.6, 6); } };
+
+/** Furnish a venue room (sp: { basis, venue, capacity, type }). Unknown venues fall back to their family's rule, then the room type's. */
+export function furnishVenue(sp, rc0, doors, rnd) {
+  if (rc0.W < 1.6 || rc0.H < 1.6) return [];
+  // the rules lay lanes, courts and rows along the room's long side as x: a deep, narrow room is turned a quarter first
+  let rc = rc0;
+  if (rc0.H > rc0.W * 1.15) {
+    const { o, ex, ey } = rc0.fr;
+    const fr = { o: [o[0] + ex[0] * rc0.W, o[1] + ex[1] * rc0.W], ex: ey, ey: [-ex[0], -ex[1]] };
+    rc = { fr, W: rc0.H, H: rc0.W, m: [fr.ex[0], fr.ex[1], fr.ey[0], fr.ey[1], fr.o[0], fr.o[1]] };
+  }
+  const S = session(rc, doors, rnd, { doorClear: 1.0 });
+  try {
+    if (sp.basis === 'abundance') {
+      const rule = VENUE_RULES[sp.venue];
+      const fam = sp.venue && VENUE_BY_ID[sp.venue] ? VENUE_BY_ID[sp.venue].family : null;
+      if (rule) rule(S, sp.capacity || 1); else if (fam && FAMILY_RULES[fam]) FAMILY_RULES[fam](S); else if (SHARED[sp.type]) SHARED[sp.type](S);
+    } else if (DEMAND_RULES[sp.venue]) DEMAND_RULES[sp.venue](S);
+    else if (SHARED[sp.type]) SHARED[sp.type](S);
+  } catch { /* a rule that meets a room it cannot read leaves it as far as it got */ }
+  // a label once per kind of thing, and only on a piece deep enough to carry it (a counter against a wall is not)
+  const seen = new Set();
+  for (const it of S.items) {
+    if (!it.label) continue;
+    const lib = FURNITURE[it.kind] || { w: 1, d: 1 };
+    if (Math.min(it.w ?? lib.w, it.d ?? lib.d) < 0.95 || seen.has(it.label)) delete it.label; else seen.add(it.label);
+  }
+  return S.items;
+}

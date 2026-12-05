@@ -1293,7 +1293,7 @@ const club5 = clubFloor({
 // The roof venues the catalogue puts on a roof (an observatory, a tropical glasshouse room, the honey room, the weather station) on the
 // west middle bar; the Roof café (a standard restaurant) in the old glasshouse; the sky baths on the next bar east; the residents' roof
 // room and garden on the bar to the west; solar roofs at the ends. Reached by all four stairs and all the lifts.
-const SKY_CAP = capFor('sauna', L * D);
+const SKY_CAP = capFor('bath-house', L * D);
 const roof = (() => {
   const cp = merge(gapSpaces(0, 'shared'), gapSpaces(1, 'shared'), { spaces: [space('J0', 'riser', joint(0, 0, 7.2), { name: 'Riser', label: false }),
     space('J1', 'roofgarden', [joint(1, 0, 7.2)], { name: 'Bridge' }), space('J2', 'roofgarden', [joint(2, 0, 7.2)], { name: 'Bridge' })] });
@@ -1334,8 +1334,8 @@ const roof = (() => {
       ...onBar(2, [space('walk2', 'roofgarden', [rect(0, TERRACE_Y, L, D - TERRACE_Y), rect(20.2, 0, 9.8, TERRACE_Y), rect(7.8, 12.6, 5.4, 1.8)], { name: 'Roof walk and hive garden', note: 'Six hives at the joint end, out of the wind', sunny: true, planting: 0.25 }), ...rvSpaces]),
       ...onBar(3, [space('roofcafe', 'cafe', rect(0, 0, L, D), { name: 'Roof café', note: 'In the old glasshouse: figs and citrus round the tables, the city to the south', host: 'Cooks from the Supper room', occupancy: 100, zone: 'public', glazed: true, ...REST() })]),
       ...onBar(4, [
-        space('skychg', 'changing', rect(0, 0, 5.4, 12.0), { name: 'Sky baths changing', note: 'Robes, lockers, an accessible room', zone: 'public', ...AB('sauna', SKY_CAP) }),
-        space('skybaths', 'spa', [[5.4, 0], [L, 0], [L, D], [0, D], [0, 12.0], [5.4, 12.0]], { name: 'Sky baths', note: 'A warm pool under a glass roof that slides open, a sauna facing south, the city below', host: 'The bath keepers’ rota', occupancy: 50, zone: 'public', ...AB('sauna', SKY_CAP) }),
+        space('skychg', 'changing', rect(0, 0, 5.4, 12.0), { name: 'Sky baths changing', note: 'Robes, lockers, an accessible room', zone: 'public', ...AB('bath-house', SKY_CAP) }),
+        space('skybaths', 'spa', [[5.4, 0], [L, 0], [L, D], [0, D], [0, 12.0], [5.4, 12.0]], { name: 'Sky baths', note: 'A warm pool under a glass roof that slides open, a sauna facing south, the city below', host: 'The bath keepers’ rota', occupancy: 50, zone: 'public', ...AB('bath-house', SKY_CAP) }),
       ]),
       space('roof5', 'roofgarden', [barRect(5, 0, 0, L, 2.4), barRect(5, 0, 2.4, 6.0, D - 2.4)], { name: 'Roof walk', sunny: true }), space('pv5', 'pv', [barRect(5, 6.0, 2.4, 24.0, D - 2.4)], { name: 'Solar roof', planting: false }),
       lowerGarden(0), lowerGarden(1),

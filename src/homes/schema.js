@@ -195,6 +195,22 @@ export const FURNITURE = {
   'rack.cargo': F(2.6, 2.7), 'bike.cargo': F(0.9, 2.5), 'pram.park': F(2.4, 1.2),
   // a stair flight drawn as furniture (for mezzanines and open stairs on a floor; homes use a room of type 'stair')
   'stair.flight': F(1.0, 4.0),
+  // ---- phase H6 venue symbols (SCHEMA.md, "Venue symbols"): so the long tail reads at a glance. The back (wall side) is north at rot 0.
+  // bowling: one lane with its gutters (Striker: 3.38 m a pair), the pinsetter at the back, 18.29 m foul line to head pin, the approach in front
+  'bowling.lane': F(1.69, 25.41, { loud: 2 }),
+  // labs: an island bench with a sink at one end and a service spine; a ducted fume cupboard; a bench of microscopes
+  'lab.bench': F(3.0, 1.5), 'fume.cupboard': F(1.5, 0.9), 'microscope.bench': F(2.4, 0.75),
+  // making: a milling machine (the lathe is 'lathe'), a fenced CNC and robot-arm cell, a letterpress, a darkroom enlarger, a brewing vessel
+  mill: F(1.6, 1.4, { loud: 2 }), 'robot.cell': F(4.0, 4.0, { loud: 2 }), 'press.print': F(1.8, 1.1, { loud: 1 }), enlarger: F(0.9, 0.7), 'brew.tun': F(1.4, 1.4, { round: 1 }),
+  // sport: an 18 m archery lane (shooting line in front, 3 m behind the target) and its target boss; a competition trampoline (FIG frame
+  // 5.05 x 2.91 m) with end decks; squash court floor markings (9.75 x 6.4 m, the front wall at the back); a 9 ft billiard table; the line
+  // of a climbing wall with its matting
+  'archery.lane': F(1.2, 21.0, { free: 1 }), 'archery.target': F(1.2, 0.6), 'trampoline.bed': F(2.91, 5.05, { loud: 1 }), 'court.squash': F(6.4, 9.75, { free: 1, loud: 2 }),
+  'billiard.table': F(1.65, 2.95, { loud: 1 }), 'climbing.line': F(8.0, 2.5, { free: 1, loud: 1 }),
+  // the sky: a telescope on its pier, and an observatory dome (5.03 m, Ash-Dome model R) with its slit and the telescope at the centre
+  telescope: F(1.2, 1.2, { round: 1 }), dome: F(5.03, 5.03, { round: 1 }),
+  // seats: cinema rows (wide seats with arms, a step to each row; the screen is at the back); a simulator rig; a golf simulator bay
+  'seats.cinema': F(6.0, 4.4), 'sim.rig': F(1.0, 2.0, { loud: 1 }), 'sim.golf': F(5.0, 7.0),
 };
 // Flags on kinds defined above. seat: counts for the "somewhere to sit along the way" rule. loud: makes its room loud.
 // front: clear depth needed in front for a door or drawer to open. kit: part of a kitchen aisle. pull: chairs on the two long sides.
@@ -224,6 +240,10 @@ flag(['bed.single', 'bed.bunk', 'bed.cot', 'cot', 'bed.hospital', 'couch.treatme
   'greenhouse', 'herbbed', 'herbbed.high', 'growbed.seated', 'growbed.standing', 'goal', 'seats', 'seats.bank', 'crib.bedside', 'table.shared', 'table.refectory', 'kiln', 'compost', 'beehive'], { use: 'any' });
 flag(['bedside', 'tv', 'plant', 'planter', 'hedge', 'fireplace', 'stove', 'hearth', 'mirrorwall', 'blackboard', 'screen', 'set.flat', 'set.door', 'raintank', 'barre', 'toolwall',
   'sauna.stove', 'bikerack', 'rack.cargo', 'pram.park', 'airer', 'coats', 'climbing.wall'], { use: 'none' });
+// phase H6 venue symbols: big pieces are walked up to from wherever the plan says; the fixed ones are not walked up to at all
+flag(['lab.bench', 'microscope.bench', 'mill', 'press.print', 'enlarger', 'brew.tun', 'billiard.table', 'telescope', 'sim.rig', 'trampoline.bed', 'seats.cinema'], { use: 'any' });
+flag(['bowling.lane', 'robot.cell', 'archery.lane', 'archery.target', 'court.squash', 'climbing.line', 'dome', 'sim.golf'], { use: 'none' });
+flag(['fume.cupboard'], { front: 0.9 });
 
 
 // ---------------------------------------------------------------- authoring helpers
@@ -1042,12 +1062,14 @@ function resolveSpace(s, T, where, issues, overrides, floorId) {
     // space programming (programme.js): who the room serves and which programme room it is
     // the two kinds of shared space (HOMES_SPEC.md): 'residents' (private to the people who live here, re-fitted by their vote) or 'open' (a local venue)
     access: s.access ?? null,
-    enclosed: !!s.enclosed, serves: s.serves ?? null, use: s.use || null, affinity: s.affinity ?? null, programmeWhy: s.programmeWhy || null, rated: s.rated ?? null,
+    enclosed: !!s.enclosed, serves: s.serves ?? null, use: s.use || null, affinity: s.affinity ?? null, programmeWhy: s.programmeWhy || null, programmeWhyFrom: s.programmeWhy ? 'room' : null, rated: s.rated ?? null,
     // phase H6 (abundance.js): an open room's basis ('demand' | 'abundance'), its venue (a services type or a catalogue id), count (whole
     // standard venues) or capacity (catalogue units); compartment (its own fire compartment), clearHeight (declared, m), instance (one venue
     // over several floors); servesOwn is the room's own serves, before the floor's or building's is inherited
     basis: s.basis ?? null, venue: s.venue ?? null, count: s.count ?? null, capacity: s.capacity ?? null, compartment: !!s.compartment, clearHeight: s.clearHeight ?? null, instance: s.instance ?? null,
     servesOwn: s.serves ?? null,
+    // the part of the building a venue stands in (a wing, a tower, a neighbourhood), for the second-of-a-kind rule (abundance.js); a floor may give it
+    segment: s.segment ?? null,
   };
 }
 
@@ -1085,7 +1107,7 @@ export function resolveBuilding(b) {
     const suites = flat(fl.suites);
     const spaces = flat([fl.spaces, suites.map((q) => q.spaces)]).map((s) => resolveSpace(s, TYPES[s.type], where, issues, overrides, fl.id));
     // defaults a floor or the building may give its rooms: who they serve, and a stated reason for a size the programme would not choose
-    for (const s of spaces) { if (s.access == null && s.cat === 'commons') s.access = fl.access ?? null; if (s.serves == null) s.serves = fl.serves ?? b.serves ?? null; if (!s.programmeWhy) s.programmeWhy = fl.programmeWhy || b.programmeWhy || null; if (s.rated == null) s.rated = fl.ratedCorridors ?? b.ratedCorridors ?? null; }
+    for (const s of spaces) { if (s.access == null && s.cat === 'commons') s.access = fl.access ?? null; if (s.serves == null) s.serves = fl.serves ?? b.serves ?? null; if (!s.programmeWhy) { s.programmeWhy = fl.programmeWhy || b.programmeWhy || null; s.programmeWhyFrom = fl.programmeWhy ? 'floor' : b.programmeWhy ? 'building' : null; } if (s.rated == null) s.rated = fl.ratedCorridors ?? b.ratedCorridors ?? null; }
     const seenIds = new Map();
     for (const x of [...spaces.map((q) => ['space', q.id]), ...cores.map((q) => ['core', q.id])]) {
       if (seenIds.has(x[1])) issues.push({ rule: 'id-collision', where, msg: `the id "${x[1]}" is used by a ${seenIds.get(x[1])} and a ${x[0]}; doors and windows could not tell them apart. Rename one.` });

@@ -190,12 +190,31 @@ test('accounting: "enclosed gross" no longer includes roofed open-air decks', as
   assert.match(renderSchedule(sample), /Enclosed gross/);
 });
 
-test('the four H5 buildings fail H6, as expected: their open rooms have no basis', async () => {
+// the four buildings were redone under H6 (docs/homes/{crescent,trefoil,family,elder}.md): they now pass, with no open room left the H5 way
+test('the four redone buildings pass H6: no open room without a basis, no H6 error', async () => {
   for (const id of ['crescent', 'trefoil', 'family', 'elder']) {
     const b = (await import(`../src/homes/buildings/${id}.js`)).default;
     const r = validateBuilding(b);
-    const n = errs(r, 'open-basis').length;
-    assert.ok(n > 0, `${id}: ${n} open-basis errors`);
-    assert.equal(n, r.tiers.legacy);
+    assert.equal(errs(r, 'open-basis').length, 0, `${id}: open-basis`);
+    assert.equal(r.tiers.legacy, 0, `${id}: no legacy open room`);
+    for (const rule of H6) assert.equal(errs(r, rule).length, 0, `${id}: ${rule}: ${errs(r, rule).map((e) => e.msg).join(' | ')}`);
+    assert.ok(r.tiers.abundance.length > 0 && r.tiers.demand.length > 0, `${id}: has both kinds of open venue`);
   }
+});
+
+// an H5-style building, kept here so the rule is still seen to fire: the sample with its open rooms declared the H5 way (a catchment, no basis)
+const h5Style = () => run((b) => {
+  for (const f of b.floors) for (const s of f.spaces.flat(Infinity)) {
+    if (!s || s.access !== 'open') continue;
+    for (const k of ['basis', 'venue', 'count', 'capacity']) delete s[k];
+    s.serves = { people: 400, walkMinutes: 5 };
+  }
+});
+test('rule open-basis still fires on an H5-style fixture: every open room with no basis is an error, and is reported the H5 way', () => {
+  const r = h5Style();
+  const n = errs(r, 'open-basis').length;
+  assert.ok(n >= 4, `${n} open-basis errors`);
+  assert.equal(n, r.tiers.legacy);
+  assert.equal(r.tiers.demand.length + r.tiers.abundance.length, 0, 'no H6 venue');
+  assert.ok(r.tiers.open.length + r.tiers.unsized.length >= 1, 'the old figures can still be seen');
 });

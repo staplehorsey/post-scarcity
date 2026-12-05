@@ -30,12 +30,11 @@ import { rng } from './poly.js';
 
 const HH_IDS = ['single', 'couple', 'family3', 'family4', 'family6'];
 /**
- * Validator rules that do not stop a plan from being shown. Only one: 'open-basis' (src/homes/abundance.js, the toolkit's
- * phase H6, added on 2026-12-04 after this generator was written) asks every open room to declare basis: 'demand' or
- * 'abundance'; the generator's open-room programme predates it and declares neither. It is about the shared rooms on the
- * ground and club floors, never about a home. Every other error, and any broken home, still rejects the plan.
+ * Validator rules that do not stop a plan from being shown: none. (Until phase H6 of the toolkit was met, 'open-basis' was
+ * tolerated here; the shared floors now declare a basis for every open room, src/plangen/venues.js.) Kept as an export
+ * so a caller can still say which rules it would accept; every error, and any broken home, rejects the plan.
  */
-export const TOLERATED = new Set(['open-basis']);
+export const TOLERATED = new Set();
 
 /**
  * The households of n plots, from the scenario: about its share of people living alone (Census: 30%), and the rest
@@ -126,7 +125,7 @@ export function planCity(c, { budgetMs = 2600, now = () => (typeof performance !
       shape: cand.id, shapeName: cand.name, from: cand.from, substituted: cand.from === 'fallback',
       floors, homes: r.meta.households, homesPerFloor: r.meta.homesPerFloor, dwellingFloors: r.meta.dwellingFloors, clubFloors: r.meta.clubFloors,
       residents: residentsPerFloor * r.meta.dwellingFloors, residentsPerFloor, plateM2: Math.round(r.meta.plateArea), cardPlateM2: c.plateM2,
-      grossPerHomeM2: (floors * c.plateM2) / Math.max(1, r.meta.households), tolerated,
+      grossPerHomeM2: (floors * c.plateM2) / Math.max(1, r.meta.households), tolerated, venues: r.meta.venues || [],
     };
     return {
       ok: true, v: CITY_PLAN_VERSION, id: c.id, building: r.building, meta: r.meta, classes, validation: r.validation, plan, tries, ms: now() - t0,

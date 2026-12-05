@@ -2,10 +2,11 @@
 // Serves the repo, opens the page at desktop 1440x900 and mobile 390x844 in light and dark,
 // and saves tests/out/homes-<building>-<view>-<theme>-*.png. Google Fonts are replaced by the
 // local @fontsource copies in tests/vendor when they are installed, and by nothing when not,
-// so the script works offline.
+// so the script works offline. A building's old screenshots are deleted before it is photographed again, so a shot that is no longer
+// taken (a floor that was renamed, a route that was dropped) cannot be mistaken for a current one.
 import { createRequire } from 'node:module';
 import { spawn, execSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, unlinkSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
@@ -44,6 +45,49 @@ function localFontCss() {
   return css;
 }
 const fontCss = localFontCss();
+// stale shots: every homes-<id>-<view>-<theme>-*.png of a building is removed the first time the run reaches that building
+const cleared = new Set();
+function clearStale(id) {
+  if (cleared.has(id)) return;
+  cleared.add(id);
+  const re = new RegExp(`^homes-${id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}-(desktop|mobile|narrow)-(light|dark)-.*\\.png$`);
+  let n = 0;
+  for (const f of readdirSync(out)) if (re.test(f)) { unlinkSync(join(out, f)); n++; }
+  if (n) console.log(`  cleared ${n} old screenshot(s) of ${id}`);
+}
+/**
+ * The densest drawn region of the floor viewer, in page coordinates: over the box that holds the rooms (not the whole stage, which also
+ * holds the key), an 8 x 8 grid of room hit areas; the cell with the most, counting half of each neighbouring cell. Only the south-east
+ * quarter of that box when quarter is 'se'. A fixed zoom point landed in the empty middle of a court or an arc.
+ */
+const densest = (page, quarter) => page.evaluate((q) => {
+  const st = document.querySelector('.sec[id^="plans-"] .viewer__stage'), N = 8, g = new Array(N * N).fill(0);
+  const pts = [...st.querySelectorAll('svg.hp .hit')].map((el) => el.getBoundingClientRect()).filter((b) => b.width || b.height).map((b) => [(b.left + b.right) / 2, (b.top + b.bottom) / 2]);
+  if (!pts.length) return null;
+  const x0 = Math.min(...pts.map((p) => p[0])), x1 = Math.max(...pts.map((p) => p[0])) + 1, y0 = Math.min(...pts.map((p) => p[1])), y1 = Math.max(...pts.map((p) => p[1])) + 1;
+  for (const [x, y] of pts) {
+    const i = Math.min(N - 1, Math.floor(((x - x0) / (x1 - x0)) * N)), j = Math.min(N - 1, Math.floor(((y - y0) / (y1 - y0)) * N));
+    if (q === 'se' && (i < N / 2 || j < N / 2)) continue;
+    g[j * N + i]++;
+  }
+  let best = 0, at = null;
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+    if (!g[j * N + i]) continue;
+    let s = g[j * N + i];
+    for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) { const a = i + di, b = j + dj; if ((di || dj) && a >= 0 && b >= 0 && a < N && b < N) s += g[b * N + a] / 2; }
+    if (s > best) { best = s; at = { x: x0 + ((i + 0.5) / N) * (x1 - x0), y: y0 + ((j + 0.5) / N) * (y1 - y0), n: g[j * N + i] }; }
+  }
+  return at;
+}, quarter);
+/** Room hit areas visible in the floor viewer: a zoomed shot with none is blank. */
+const visibleHits = (page) => page.evaluate(() => {
+  const st = document.querySelector('.sec[id^="plans-"] .viewer__stage'), r = st.getBoundingClientRect();
+  return [...st.querySelectorAll('svg.hp .hit')].filter((el) => { const b = el.getBoundingClientRect(); return b.right > r.left && b.left < r.right && b.bottom > r.top && b.top < r.bottom; }).length;
+});
+/** Zoom the floor viewer in on a page point (the viewer zooms 1.8 times about the point on a double-click). */
+async function zoomOn(page, at, times = 3) { for (let i = 0; i < times; i++) { await page.mouse.dblclick(at.x, at.y); await page.waitForTimeout(250); } await page.waitForTimeout(400); }
+// the sticky tab bar is laid flat while a section is photographed, so it is not printed over the top of a tall section (the tiers tables)
+const flatBar = (page, on) => page.evaluate((v) => { let st = document.getElementById('shot-flat-bar'); if (v && !st) { st = document.createElement('style'); st.id = 'shot-flat-bar'; st.textContent = '.tabs-wrap{position:static!important}'; document.head.append(st); } if (!v && st) st.remove(); }, on);
 const failures = [];
 const check = (ok, msg) => { console.log(ok ? '  ok  ' : '  FAIL', msg); if (!ok) failures.push(msg); };
 
@@ -68,6 +112,7 @@ async function run(browser, vp, name, theme, only) {
   if (only && !ids.includes(only)) { console.log(`  ${only} could not be loaded; nothing to photograph`); failures.push(`${only} is broken`); await ctx.close(); return; }
   console.log(`\n== ${name} ${vp.width}x${vp.height} ${theme}: ${ids.join(', ')}`);
   for (const id of only ? [only] : ids) {
+    clearStale(id);
     await page.evaluate((i) => window.__homes.show(i), id);
     await page.waitForTimeout(500);
     const tag = `homes-${id}-${name}-${theme}`;
@@ -78,10 +123,12 @@ async function run(browser, vp, name, theme, only) {
     await page.screenshot({ path: join(out, `${tag}-0-top.png`) });
     await page.screenshot({ path: join(out, `${tag}-full.png`), fullPage: true });
     const shots = { hero: '.hero', stack: '.stack', floor: '.sec[id^="plans-"] .split', unit: '.sec[aria-labelledby^="u-"] .split', life: '.life', sun: '.sec[aria-labelledby^="sun-"]', schedule: '.sec[aria-labelledby^="a-"]', tiers: '.sec[aria-labelledby^="rp-"]' };
+    await flatBar(page, true);
     for (const [k, sel] of Object.entries(shots)) {
       const loc = page.locator(sel).first();
       if (await loc.count()) { await loc.scrollIntoViewIfNeeded(); await calm(); await loc.screenshot({ path: join(out, `${tag}-${k}.png`) }); }
     }
+    await flatBar(page, false);
     if (theme === 'light') {
       // every floor, then the overlays
       const floorBtns = page.locator('.sec[id^="plans-"] > .pick:not(.pick--routes) .btn');
@@ -130,19 +177,27 @@ async function run(browser, vp, name, theme, only) {
       const cutBtns = page.locator('.stack__draw .pick .btn');
       for (let i = 1; i < await cutBtns.count(); i++) { await cutBtns.nth(i).click(); await page.waitForTimeout(350); await calm(); await page.locator('.stack').screenshot({ path: join(out, `${tag}-stack-cut${i}.png`) }); }
       if (vp.width > 700) {
-        // zoom in twice: labels are re-fitted for the new scale
-        const zin = page.locator('.sec[id^="plans-"] [data-z="in"]');
-        await zin.click(); await zin.click(); await zin.click();
-        await page.waitForTimeout(500);
-        await page.locator('.sec[id^="plans-"] .viewer').screenshot({ path: join(out, `${tag}-floor-zoom.png`) });
-        // and the south-east corner of the same floor, close up (in the sample: the home placed at 16 degrees), reached with the arrow keys
-        const stage = page.locator('.sec[id^="plans-"] .viewer__stage');
-        await stage.focus();
-        { const dl = tb.filter({ hasText: 'Daylight' }); if (await dl.count() && (await dl.getAttribute('aria-pressed')) === 'true') { await dl.click(); await page.waitForTimeout(300); await stage.focus(); } }
-        for (let i = 0; i < 15; i++) await page.keyboard.press('ArrowRight');
-        for (let i = 0; i < 6; i++) await page.keyboard.press('ArrowDown');
-        await page.waitForTimeout(600); await calm();
-        await page.locator('.sec[id^="plans-"] .viewer').screenshot({ path: join(out, `${tag}-floor-zoom-se.png`) });
+        // zoom in on the densest drawn region (labels are re-fitted for the new scale); a fixed point at the middle of the sheet was blank
+        // for a court or an arc plan, whose middle is open ground
+        const viewer = page.locator('.sec[id^="plans-"] .viewer');
+        await viewer.scrollIntoViewIfNeeded();
+        const reset = async () => { await page.locator('.sec[id^="plans-"] [data-z="reset"]').click(); await page.waitForTimeout(350); };
+        const zoomShot = async (quarter, file) => {
+          await reset();
+          // the drawing in the middle of the window, and the sticky tab bar out of the way of the double-clicks
+          await flatBar(page, true); await viewer.evaluate((el) => el.scrollIntoView({ block: 'center' })); await page.waitForTimeout(200);
+          const at = (await densest(page, quarter)) || (await densest(page, null));
+          if (!at) { check(false, `${id}: nothing drawn to zoom in on (${file})`); return; }
+          await zoomOn(page, at); await calm();
+          const n = await visibleHits(page);
+          check(n > 0, `${id}: the ${file} shot shows rooms (${n} in view)`);
+          await viewer.screenshot({ path: join(out, `${tag}-${file}.png`) });
+          await flatBar(page, false);
+        };
+        await zoomShot(null, 'floor-zoom');
+        // and the busiest part of the south-east quarter of the same floor, close up (in the sample: the home placed at 16 degrees)
+        { const dl = tb.filter({ hasText: 'Daylight' }); if (await dl.count() && (await dl.getAttribute('aria-pressed')) === 'true') { await dl.click(); await page.waitForTimeout(300); } }
+        await zoomShot('se', 'floor-zoom-se');
         // the state the residents voted in, with its badge and the picker labelled as their choice
         const voteBtn = page.locator('.sec[id^="plans-"] .pick--vote .btn .vote-badge');
         if (await voteBtn.count()) {

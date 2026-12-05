@@ -59,6 +59,10 @@ export const SOURCES = {
   float: { title: 'Government of Western Australia Department of Health, Guidelines for float tanks', url: 'https://smhs.health.wa.gov.au/~/media/Files/Corporate/general-documents/water/PDF/Guidelines-for-Float-Tanks.pdf' },
   skutt: { title: 'Skutt, General kiln installation', url: 'https://skutt.com/skutt-resources/resources-just-for-you/architectural-specifications/installation/' },
   glass: { title: 'Pittsburgh Glass Center, Hot shop', url: 'https://www.pittsburghglasscenter.org/hot-shop/' },
+  // opened 2026-12-04 for the toolkit owner's additions (learner pool, bath house, clock and instrument repair)
+  sepools: { title: 'Sport England, Swimming pools: design guidance note (2013 revision)', url: 'https://cibse.org/media/taqnnvat/swimming-pools-dgn-2013.pdf' },
+  fluidra: { title: 'Fluidra, Wellness centre distribution (a worked wellness centre of about 1,000 m2)', url: 'https://www.fluidra.com/wp-content/uploads/2025/06/wellness-centre-distribution-ENG.pdf' },
+  walsh: { title: "H.S. Walsh, Watchmaker's bench HB260", url: 'https://hswalsh.com/product/bench-watchmakers-hb260' },
 };
 const src = (k, says) => ({ ...SOURCES[k], says });
 
@@ -120,6 +124,9 @@ export const VENUES = [
   V('electronics-lab', 'Electronics lab', 'making', ['benches', 'bench'], 3.3, 10, [6, 12, 25],
     { noise: 55, hazard: 'low', extraction: 'solder-fume extraction at each bench', safety: ['earth-leakage protection on every bench circuit'] },
     src('bb103', 'Electronics and control systems (DAT28): 83 m2 for 25, so 3.3 m2 a bench.'), 'derived', { min: 29.8, typical: 49.6, max: 92.5 }),
+  V('clock-repair', 'Clock and instrument repair shop', 'making', ['benches', 'bench'], 3.5, 12, [4, 12, 30],
+    { noise: 45, hazard: 'low', vibration: 'sensitive', extraction: 'solder-fume extraction at the radio benches', safety: ['cleaning solvents in a small flammables cabinet', 'mercury and radium dials handed to the hazardous-waste robot, never binned'], robots: ['fetching parts from the drawer wall'] },
+    src('walsh', 'A watchmaker\'s bench is "1200mm x 600mm x 1050mm", "Depth with armrests fitted 790mm". With the seated zone behind it and a share of the aisle, about 1.2 x 2.9 m = 3.5 m2 a bench (this project\'s reading); 12 m2 of parts drawers and the hand-in counter is an estimate.'), 'derived', { min: 26, typical: 54, max: 117 }),
   V('bike-workshop', 'Bike building and repair shop', 'making', ['work stands', 'work stand'], 8, 20, [3, 6, 12],
     { noise: 75, separation: 'acoustic', hazard: 'low', goods: 'goods', safety: ['solvent-free degreasing'], robots: ['wheel truing'] },
     null, 'estimate', { min: 44, typical: 68, max: 116 }),
@@ -289,6 +296,10 @@ export const VENUES = [
   V('spin-studio', 'Spin and rowing studio', 'play', ['bikes and ergs', 'bike or erg'], 3.5, 15, [10, 20, 30],
     { noise: 92, separation: 'buffer-floor', vibration: 'high', safety: [] },
     null, 'estimate', { min: 50, typical: 85, max: 120 }),
+  V('learner-pool', 'Learner pool (teaching pool)', 'play', ['bathers at once', 'bather'], 9.3, 25, [15, 30, 50],
+    { clear: 3.5, load: 10, noise: 72, separation: 'acoustic', hazard: 'low', goods: 'goods', minDims: [17, 11], water: 'a 13 x 7 m pool, 0.6 to 0.9 m deep, with its own plant; showers and floor drains', extraction: 'pool-hall ventilation against condensation',
+      safety: ['pool chemicals in a bunded, ventilated store with its own outside door', 'a lifeguard whenever it is open', 'ramp or hoist into the water'], robots: ['water testing', 'cleaning the pool floor overnight'] },
+    src('sepools', 'Worked changing example: "Learner pool 13 x 7m 91.00 m2"; surround 2 m on the access side and 1.5-2 m on the others (Table 1); "a minimum water area (occupancy ratio) of 3 m2 per bather"; "the changing and sanitary zone area would be equal to the water area that it serves"; a flat ceiling at "a minimum clear height of 3.5 m may be considered" (said of a 25 m pool). 91 m2 at 3 m2 = 30 bathers; a hall of 17 x 11 = 187 m2 with 2 m all round, plus 91 m2 of changing: 278 / 30 = 9.3 m2 a bather. 25 m2 of plant is this project\'s estimate.'), 'derived', { min: 164.5, typical: 304, max: 490 }),
 
   // ================================================================ arts and performance
   V('recording-studio', 'Recording studio', 'arts', ['musicians in the live room', 'musician'], 2.25, 8, [4, 8, 16],
@@ -384,6 +395,10 @@ export const VENUES = [
   V('nap-room', 'Nap room', 'quiet', ['pods', 'pod'], 4, 6, [4, 8, 16],
     { noise: 30, safety: [] },
     null, 'estimate', { min: 22, typical: 38, max: 70 }),
+  V('bath-house', 'Bath house (thermal baths)', 'quiet', ['bathers at once', 'bather'], 8.9, 40, [12, 40, 80],
+    { clear: 3.0, load: 10, noise: 60, hazard: 'low', water: 'warm, hot and cold pools, showers, floor drains', extraction: 'humidity extract with heat recovery', safety: ['non-slip floors round every pool', 'water depth marked; no pool deeper than 1.35 m', 'a Changing Places room'], robots: ['cleaning and water testing', 'carrying towels'],
+      refs: [src('sepools', '"a minimum water area (occupancy ratio) of 3 m2 per bather should be allowed to ensure physical safety".')] },
+    src('fluidra', 'A worked wellness centre of "Approximately 1000 m2" has "a maximum capacity of 65 users at any given time"; of that, "WATER AREA 338.84 m2", "TEMPERATURE AREA 117.84 m2", "RELAXATION AREA 46.63 m2" and two changing rooms of "approximately 38 m2" each: 579 m2 / 65 = 8.9 m2 a bather (the gym and treatment rooms are left out). 40 m2 of reception and plant is this project\'s estimate. Distinct from the sauna and bathing room: pools for everyone, a warm, a hot and a cold one.'), 'derived', { min: 146.8, typical: 396, max: 752 }),
 
   // ================================================================ growing and nature
   V('tropical-house', 'Tropical glasshouse room', 'nature', ['benches', 'bench'], 6, 10, [4, 8, 16],
@@ -404,6 +419,9 @@ export const VENUES = [
   V('potting-shed', 'Potting shed and tool store', 'nature', ['benches', 'bench'], 5, 8, [2, 4, 8],
     { noise: 45, water: 'sinks', safety: [] },
     null, 'estimate', { min: 18, typical: 28, max: 48 }),
+  V('winter-garden', 'Winter garden (ground-floor glasshouse)', 'nature', ['planted beds', 'planted bed'], 10, 20, [6, 15, 40],
+    { clear: 4.0, load: 7.5, noise: 40, placement: 'ground', water: 'irrigation and floor drains', safety: ['safety glass overhead', 'vents that open by themselves when it overheats'], robots: ['watering', 'cleaning the glass'] },
+    null, 'estimate', { min: 80, typical: 170, max: 420 }),
 ];
 
 // ------------------------------------------------------------------ helpers

@@ -25,7 +25,9 @@ export const BASES = ['demand', 'abundance'];
 /** Floor-to-floor less this is the clear height of a room, unless the room declares clearHeight (slab, ceiling and services). */
 export const CLEAR_ALLOWANCE = 0.6;
 /** The variety rule: one venue of each kind per building; a building with this many long-tail venues or more needs this many families. */
-export const VARIETY = { familiesAt: 6, families: 4 };
+export const VARIETY = { familiesAt: 6, families: 4, maxOfKind: 2 };
+/** The cross-building check (check.mjs --set): neighbours sharing more than this share of the smaller one's long-tail venue ids are warned. */
+export const SIMILARITY_WARN = 0.5;
 const byId = Object.fromEntries(SERVICES.map((s) => [s.id, s]));
 const r1 = (x) => Math.round(x * 10) / 10;
 
@@ -129,8 +131,9 @@ export function checkOpen(model, { open } = {}) {
         F('demand-venue', 'error', where, `${sp.name} (${sp.id}): ${svc ? `"${svc}" is not on the block's list` : 'no venue'}: a demand venue names one of ${blockVenues().map((q) => `'${q.service}'${q.level !== 'neighbourhood' ? ` (${q.level})` : ''}`).join(', ')}, the venues the city needs at least once per 5-minute walk; anything else is a civic building's, or a long-tail venue (basis: 'abundance')`);
         continue;
       }
-      const k = b.service + '/' + b.level;
-      const pool = demandPools.get(k) || demandPools.set(k, { b, rows: [], counts: [], drawn: 0, floors: new Set() }).get(k);
+      // rooms of one venue are pooled across the building; instance: separates two venues of the same type (two restaurants, each whole)
+      const k = b.service + '/' + b.level + (sp.instance ? '#' + sp.instance : '');
+      const pool = demandPools.get(k) || demandPools.set(k, { b, key: k, instance: sp.instance || null, rows: [], counts: [], drawn: 0, floors: new Set() }).get(k);
       pool.rows.push({ floor: fl.id, id: sp.id, name: sp.name, drawn: sp.area, n: fl.n }); pool.drawn += sp.area * fl.n; pool.floors.add(fl.id);
       if (sp.count != null) pool.counts.push({ count: sp.count, sp, where });
       continue;
@@ -140,7 +143,8 @@ export function checkOpen(model, { open } = {}) {
     if (!v) { F('abundance-venue', 'error', where, `${sp.name} (${sp.id}): ${sp.venue ? `"${sp.venue}" is not in the catalogue` : 'no venue'}: name a catalogue venue (src/data/venues-abundance.js), e.g. ${VENUES.slice(0, 6).map((q) => `'${q.id}'`).join(', ')}`); continue; }
     if (sp.servesOwn != null) F('abundance-catchment', 'error', where, `${sp.name} (${sp.id}) is a long-tail venue (${v.name}) and declares serves: ${JSON.stringify(sp.servesOwn)}. No catchment and no utilisation is claimed for supply beyond measured demand: remove serves and state its capacity`);
     const key = sp.instance ? `${v.id}#${sp.instance}` : `${v.id}@${fl.id}`;
-    const pool = abundPools.get(key) || abundPools.set(key, { v, key, fl, rows: [], caps: [], drawn: 0, n: fl.n }).get(key);
+    const pool = abundPools.get(key) || abundPools.set(key, { v, key, fl, instance: sp.instance || null, segment: null, rows: [], caps: [], drawn: 0, n: fl.n }).get(key);
+    if (pool.segment == null) pool.segment = segmentOf(model, fl, sp);
     pool.rows.push({ floor: fl.id, id: sp.id, name: sp.name, drawn: sp.area, n: fl.n, sp, fl }); pool.drawn += sp.area;
     if (sp.capacity != null) pool.caps.push(sp.capacity);
   }
@@ -158,7 +162,7 @@ export function checkOpen(model, { open } = {}) {
     const names = pool.rows.map((r) => r.name);
     if (verdict !== 'whole') F('demand-size', 'error', where, `${names.join(', ')}: ${r1(pool.drawn)} m2 drawn as ${count} standard ${b.base.toLowerCase()}${count > 1 ? 's' : ''} of ${Math.round(b.standardM2)} m2 (indoor floor, the services model): ${r1(ratio)} times; a demand venue is whole, ${Math.round(band[0])} to ${Math.round(band[1])} m2. Draw it whole, change count, or make the rest a long-tail venue`);
     const holds = b.unitWord ? `${count * b.unitWord.n} ${b.unitWord.unit}` : `${count} standard venue${count > 1 ? 's' : ''}`;
-    demand.push({ service: b.service, level: b.level, label: b.base, name: b.name, holds, rooms: pool.rows, drawn: pool.drawn, count, standard, band, ratio, verdict,
+    demand.push({ key: pool.key, instance: pool.instance, service: b.service, level: b.level, label: b.base, name: b.name, holds, rooms: pool.rows, drawn: pool.drawn, count, standard, band, ratio, verdict,
       perVenue: b.perVenue, catchment: count * b.perVenue, perBlock: b.perBlock });
   }
   demand.sort((a, b) => b.drawn - a.drawn);
@@ -176,7 +180,16 @@ export function checkOpen(model, { open } = {}) {
     const standard = areaFor(v, capacity), band = bandFor(v, capacity), ratio = pool.drawn / standard;
     if (ratio < SIZE_BAND[0] || ratio > SIZE_BAND[1]) F('abundance-size', 'error', where, `${label}: ${r1(pool.drawn)} m2 drawn for ${holdsText(v, capacity)}; the catalogue's standard is ${standard} m2 (${v.fixed} m2 of support + ${v.perUnit} m2 a ${v.one}${v.source ? `, from ${v.source.title}` : ', an estimate'}): ${r1(ratio)} times, outside ${band[0]} to ${band[1]} m2. Change the capacity or the room`);
     else checks.push('size');
-    if (pool.n > 1) F('abundance-variety', 'error', where, `${label} stands on a floor type repeated on ${pool.n} levels: that is ${pool.n} ${v.name.toLowerCase()}s. One of each kind per building: put it on a floor of its own`);
+    // a floor type repeated on several levels is several venues: allowed only as a second of a kind, each level in its own neighbourhood
+    let levelSegs = null;
+    if (pool.n > 1) {
+      const lvs = model.levels.filter((l) => l.floor.id === fl.id).map((l) => l.level);
+      const segs = pool.rows.some((r) => r.sp.segment != null) || (fl.spec || {}).segment != null ? null
+        : lvs.map((l) => { const nb = (model.neighbourhoods || []).find((q) => q.levels && l >= q.levels[0] && l <= q.levels[1]); return nb ? String(nb.id ?? nb.name) : null; });
+      if (pool.n <= VARIETY.maxOfKind && segs && segs.every((q) => q != null) && new Set(segs).size === segs.length) levelSegs = segs;
+      else F('abundance-variety', 'error', where, `${label} stands on a floor type repeated on ${pool.n} levels: that is ${pool.n} ${v.name.toLowerCase()}s. One of each kind per building (a second only in another neighbourhood, at most twice): put it on a floor of its own`);
+    }
+    pool.levelSegs = levelSegs;
     // clear height
     const clear = Math.min(...pool.rows.map((r) => r.sp.clearHeight ?? fl.height - CLEAR_ALLOWANCE));
     if (clear + 1e-9 < v.clear) F('abundance-height', 'error', where, `${label}: about ${r1(clear)} m clear (floor-to-floor ${fl.height} m less ${CLEAR_ALLOWANCE} m${pool.rows.some((r) => r.sp.clearHeight != null) ? ', or as declared' : ''}); the catalogue asks ${v.clear} m for ${v.name.toLowerCase()}. Put it on a taller floor, or under a double-height void (declare clearHeight on the room)`);
@@ -213,22 +226,52 @@ export function checkOpen(model, { open } = {}) {
       if (bad.length && (sepI === 2 || !isolated)) F('abundance-noise', 'error', where, `${label} (${v.name.toLowerCase()}, about ${v.noise} dB(A)) stands directly ${[...new Set(bad.map((q) => q.rel))].join(' and ')} ${bad.length > 2 ? `${bad.length} bedrooms` : bad.map((q) => q.name).join(' and ')} (${bad[0].floor.name}). ${sepI === 2 ? 'Its impact and low-frequency noise need a buffer floor: no bedroom directly above or below at all' : 'Declare an isolating floor (acoustic: on the floor, or buffer: on the room), or move it'}`);
       else checks.push('noise');
     }
-    abundance.push({ id: v.id, key: pool.key, name: v.name, family: v.family, familyName: FAMILIES[v.family], rooms: pool.rows.map(({ sp: _s, fl: _f, ...r }) => r), drawn: pool.drawn, capacity, holds: holdsText(v, capacity),
+    abundance.push({ id: v.id, key: pool.key, instance: pool.instance, segment: pool.segment, levelSegs: pool.levelSegs, name: v.name, family: v.family, familyName: FAMILIES[v.family], rooms: pool.rows.map(({ sp: _s, fl: _f, ...r }) => r), drawn: pool.drawn, capacity, holds: holdsText(v, capacity),
       standard, band, ratio, clear, need: { clear: v.clear, hazard: v.hazard, separation: v.separation, goods: v.goods, noise: v.noise }, basis: v.basis,
       source: v.source ? { title: v.source.title, url: v.source.url } : null, safety: v.safety, robots: v.robots, checks });
   }
   abundance.sort((a, b) => b.drawn - a.drawn);
 
   // ---- variety
-  for (const f of variety(abundance.map((a) => ({ id: a.id, family: a.family })))) F('abundance-variety', 'error', null, f);
+  const vlist = [];
+  for (const a of abundance) {
+    const where = [...new Set(a.rooms.map((r) => r.floor))].join(', ');
+    if (a.levelSegs) for (const seg of a.levelSegs) vlist.push({ id: a.id, family: a.family, segment: seg, where });
+    else vlist.push({ id: a.id, family: a.family, segment: a.segment, where });
+  }
+  for (const f of variety(vlist)) F('abundance-variety', 'error', null, f);
   return { demand, abundance, legacy, findings };
 }
 
-/** The variety rule on a building's long-tail venues: no kind twice; at least VARIETY.families families once there are VARIETY.familiesAt. */
+/**
+ * The part of a building a venue stands in, for the second-of-a-kind rule: the room's own segment, else its floor's (floor({ segment })),
+ * else the declared neighbourhood (building.neighbourhoods) that holds every level of its floor; null when none is declared.
+ */
+export function segmentOf(model, fl, sp) {
+  if (sp && sp.segment != null) return String(sp.segment);
+  const spec = fl.spec || fl;
+  if (spec.segment != null) return String(spec.segment);
+  const lv = model.levels ? model.levels.filter((l) => l.floor === fl || l.floor.id === fl.id).map((l) => l.level) : (fl.levelList || []);
+  const nb = (model.neighbourhoods || []).find((n) => n.levels && lv.length && lv.every((l) => l >= n.levels[0] && l <= n.levels[1]));
+  return nb ? String(nb.id ?? nb.name) : null;
+}
+
+/**
+ * The variety rule on a building's long-tail venues (items { id, family, segment?, where? }): one of each kind; a second of a kind is allowed
+ * (HOMES_SPEC.md, lead ruling on filling the long tail, point 3) only in a different neighbourhood or segment of the building, and at most
+ * twice (VARIETY.maxOfKind); and at least VARIETY.families families once there are VARIETY.familiesAt venues.
+ */
 export function variety(list) {
   const out = [], seen = new Map();
-  for (const a of list) seen.set(a.id, (seen.get(a.id) || 0) + 1);
-  for (const [id, n] of seen) if (n > 1) out.push(`${n} ${VENUE_BY_ID[id]?.name.toLowerCase() || id}s in one building: one of each kind, so buildings differ and there is a reason to visit the neighbours`);
+  for (const a of list) (seen.get(a.id) || seen.set(a.id, []).get(a.id)).push(a);
+  for (const [id, items] of seen) {
+    const n = items.length;
+    if (n < 2) continue;
+    const nm = VENUE_BY_ID[id]?.name.toLowerCase() || id, segs = items.map((a) => (a.segment == null ? null : String(a.segment)));
+    const apart = segs.every((q) => q != null) && new Set(segs).size === n;
+    if (n > VARIETY.maxOfKind) out.push(`${n} ${nm}s in one building: one of each kind, so buildings differ and there is a reason to visit the neighbours; a second is allowed in a different neighbourhood or segment, never a ${n === 3 ? 'third' : `${n}th`}`);
+    else if (!apart) out.push(`${n} ${nm}s in one building: one of each kind, so buildings differ and there is a reason to visit the neighbours. A second is allowed only in a different neighbourhood or segment (${segs.every((q) => q == null) ? 'neither says which: declare building.neighbourhoods, or segment: on the floor or the rooms' : segs.some((q) => q == null) ? `one says ${segs.find((q) => q != null)}, the other nothing` : `both are in ${segs[0]}`}${items.some((a) => a.where) ? `; floors ${items.map((a) => a.where).join(' and ')}` : ''})`);
+  }
   const fams = new Set(list.map((a) => a.family));
   if (list.length >= VARIETY.familiesAt && fams.size < VARIETY.families) out.push(`${list.length} long-tail venues from only ${fams.size} famil${fams.size === 1 ? 'y' : 'ies'} (${[...fams].map((f) => FAMILIES[f] || f).join(', ')}): a building with ${VARIETY.familiesAt} or more needs at least ${VARIETY.families} of ${Object.keys(FAMILIES).length} (${Object.values(FAMILIES).join(', ')})`);
   return out;
@@ -299,4 +342,40 @@ export function pickVenues(seed, areaBudget, constraints = {}) {
     clear: v.clear, hazard: v.hazard, separation: v.separation, source: v.source ? v.source.title : null, basis: v.basis }));
   const total = r1(venues.reduce((a, q) => a + q.area, 0));
   return { venues, total, left: r1(areaBudget - total), families: [...new Set(venues.map((q) => q.family))], constraints: c };
+}
+
+
+// ------------------------------------------------------------------ across buildings
+
+/**
+ * Neighbours should not repeat (HOMES_SPEC.md, supply-led abundance, ruling 3). entries: [{ id, venues: [catalogue ids] }] (each building's
+ * long-tail venues; demand venues are expected everywhere and are left out). Returns
+ *   { ids, pairs: [{ a, b, shared: [ids], score, jaccard, warn }], repeated: [{ venue, buildings: [ids] }], matrix: { [a]: { [b]: score } } }
+ * score = shared ids / the smaller building's distinct ids (1 when one building's list is inside the other's); warn when score > SIMILARITY_WARN.
+ */
+export function similarity(entries, { warnAbove = SIMILARITY_WARN } = {}) {
+  const list = entries.map((e) => ({ id: e.id, set: new Set(e.venues) }));
+  const pairs = [], matrix = {};
+  for (const e of list) matrix[e.id] = { [e.id]: e.set.size ? 1 : null };
+  for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
+    const A = list[i], B = list[j], shared = [...A.set].filter((x) => B.set.has(x)).sort();
+    const small = Math.min(A.set.size, B.set.size), union = new Set([...A.set, ...B.set]).size;
+    const score = small ? shared.length / small : null, jaccard = union ? shared.length / union : null;
+    pairs.push({ a: A.id, b: B.id, shared, score, jaccard, warn: score != null && score > warnAbove });
+    matrix[A.id][B.id] = matrix[B.id][A.id] = score;
+  }
+  const by = new Map();
+  for (const e of list) for (const v of e.set) (by.get(v) || by.set(v, []).get(v)).push(e.id);
+  const repeated = [...by].filter(([, b]) => b.length > 1).map(([venue, buildings]) => ({ venue, buildings })).sort((p, q) => q.buildings.length - p.buildings.length || p.venue.localeCompare(q.venue));
+  return { ids: list.map((e) => e.id), pairs, repeated, matrix, warnAbove };
+}
+/** The similarity as text: the matrix, then each pair above the line with what it shares, then the venues in more than one building. */
+export function similarityText(sim) {
+  const L = [], w = Math.max(9, ...sim.ids.map((i) => i.length)) + 1, pc = (x) => (x == null ? '-' : `${Math.round(x * 100)}%`);
+  L.push(`Shared long-tail venue ids between neighbours (shared / the smaller building's list; warn above ${Math.round(sim.warnAbove * 100)}%)`);
+  L.push(`  ${''.padEnd(w)}${sim.ids.map((i) => i.padStart(w)).join('')}`);
+  for (const a of sim.ids) L.push(`  ${a.padEnd(w)}${sim.ids.map((b) => (a === b ? '·' : pc(sim.matrix[a][b])).padStart(w)).join('')}`);
+  for (const p of sim.pairs) if (p.shared.length) L.push(`  ${p.warn ? 'WARN' : '    '} ${p.a} / ${p.b}: ${pc(p.score)} (Jaccard ${pc(p.jaccard)}), ${p.shared.length} shared: ${p.shared.join(', ')}`);
+  if (sim.repeated.length) L.push(`  repeated across buildings: ${sim.repeated.map((r) => `${r.venue} (${r.buildings.join(', ')})`).join('; ')}`);
+  return L.join('\n');
 }

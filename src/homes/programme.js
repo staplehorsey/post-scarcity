@@ -505,7 +505,7 @@ export function programmeReport(model, opts = {}) {
       const sv = servedBy(model, fl, sp);
       if (!sv.declared && sp.cat === 'commons') undeclared.push({ floor: fl.id, id: sp.id, name: sp.name });
       const R = use ? ROOMS[use] : null;
-      const r = { floor: fl.id, floorName: fl.name, id: sp.id, name: sp.name, type: sp.type, use, label: R ? R.label : 'No programme type', serves: sv.label, scope: sv.scope, declared: sv.declared, n: fl.n, levels: fl.n, drawn: sp.area, outdoor: !!sp.outdoor, why: sp.programmeWhy || null };
+      const r = { floor: fl.id, floorName: fl.name, id: sp.id, name: sp.name, type: sp.type, use, label: R ? R.label : 'No programme type', serves: sv.label, scope: sv.scope, declared: sv.declared, n: fl.n, levels: fl.n, drawn: sp.area, outdoor: !!sp.outdoor, why: sp.programmeWhy || null, whyFrom: sp.programmeWhy ? sp.programmeWhyFrom || 'room' : null };
       rows.push(r);
       if (!R || R.unsized || R.linked) { r.verdict = R && R.linked ? 'linked' : 'no standard'; r.required = null; continue; }
       // a civic venue: only its performance rooms answer to the catchment; bars, kitchens and workshops serve the audience on the night (see the linked ratios)
@@ -525,7 +525,7 @@ export function programmeReport(model, opts = {}) {
     groups.push({ use: pool.use, label: R.label, mode: q.mode, serves: pool.sv.label, key: pool.sv.key, scope: pool.sv.scope, declared: pool.sv.declared, population: q.population, mean: q.mean, users: q.users, unit: q.unit,
       required: q.required, low: by.low.required, high: by.high.required, binding: q.binding, min: q.min, demandArea: q.mean * perUser, fixed: (R.fixed ? R.fixed.value : 0) * (1 + (R.support ? R.support.value : 0)), times,
       drawn: pool.drawn / times, drawnAll: pool.drawn, rooms: pool.rows, absolute: q.mode === 'head' || q.mode === 'rate', lowerOnly: !!R.countsOutdoor,
-      fillsAt: q.perHead > 0 ? Math.round(pool.drawn / times / q.perHead) : null, why: pool.rows.map((r) => r.why).find(Boolean) || null });
+      fillsAt: q.perHead > 0 ? Math.round(pool.drawn / times / q.perHead) : null, why: pool.rows.map((r) => r.why).find(Boolean) || null, ...whyParts(pool.rows) });
   }
   // generosity: one factor g on every room sized by hours of use, so that they add up to what is drawn; a room never goes below its minimum
   const timed = groups.filter((g) => !g.absolute && !g.lowerOnly);
@@ -666,12 +666,32 @@ export function constants() {
 
 const f0 = (v) => (v == null ? '-' : v >= 1000 ? Math.round(v).toLocaleString('en-US') : v >= 100 ? String(Math.round(v)) : (Math.round(v * 10) / 10).toString());
 const escH = (s) => String(s).replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
+/**
+ * A stated reason for a size (programmeWhy) belongs to a room, its floor or the whole building. The room's own is printed beside it; a
+ * floor's or the building's is the same sentence for every room it covers, so it is printed once, under the table (it was printed beside
+ * every residents' room on the floor). Returns { whyOwn, whyShared: [{ from, floor, floorName, why }] } for a list of rows.
+ */
+export function whyParts(rows) {
+  const own = rows.find((r) => r.why && (r.whyFrom || 'room') === 'room');
+  const shared = [];
+  for (const r of rows) if (r.why && r.whyFrom && r.whyFrom !== 'room' && !shared.some((q) => q.why === r.why && q.floor === r.floor)) shared.push({ from: r.whyFrom, floor: r.floor, floorName: r.floorName, why: r.why });
+  return { whyOwn: own ? own.why : null, whyShared: shared };
+}
+/** The reasons stated once for a floor or the building, gathered from report lines: [{ where, why }], one per distinct reason. */
+export function sharedWhys(lines) {
+  const by = new Map();
+  for (const l of lines) for (const q of l.whyShared || []) {
+    const e = by.get(q.why) || by.set(q.why, { why: q.why, building: false, floors: [] }).get(q.why);
+    if (q.from === 'building') e.building = true; else if (!e.floors.includes(q.floorName)) e.floors.push(q.floorName);
+  }
+  return [...by.values()].map((e) => ({ why: e.why, where: e.building ? 'the whole building' : e.floors.join('; ') }));
+}
 /** One line per kind of room and the people it serves: the pooled rows of a report, largest area first. */
 export function reportLines(report) {
   return report.groups.slice().sort((a, b) => b.drawnAll - a.drawnAll).map((g) => ({
     room: g.rooms.length > 1 ? `${g.label} (${g.rooms.length} rooms${g.times > 1 ? `, on each of ${g.times} floors` : ''})` : `${g.rooms[0].name}${g.times > 1 ? ` (on each of ${g.times} floors)` : ''}`,
     names: g.rooms.map((r) => r.name), use: g.use, serves: g.serves, declared: g.declared, users: g.users, mean: g.mean, unit: g.unit, required: g.required, low: g.low, high: g.high, balanced: g.balanced, drawn: g.drawn,
-    ratio: g.ratio, absoluteRatio: g.absoluteRatio, verdict: g.verdict, binding: g.binding, fillsAt: g.fillsAt, why: g.why,
+    ratio: g.ratio, absoluteRatio: g.absoluteRatio, verdict: g.verdict, binding: g.binding, fillsAt: g.fillsAt, why: g.why, whyOwn: 'whyOwn' in g ? g.whyOwn : g.why, whyShared: g.whyShared || [],
   }));
 }
 /** The programme report as plain text (check.mjs). */
@@ -681,10 +701,16 @@ export function programmeText(report, { max = 60 } = {}) {
   lines.push(`Does the space fit the people? (${report.scenario} demand; generosity ${f0(report.generosity)}x)`);
   if (t.budget) lines.push(`  budget ${f0(t.budget)} m2 (${BUDGET.value} x ${t.households} households); the people's demand asks for ${f0(t.required)} m2 (low ${f0(t.low)}, high ${f0(t.high)}) in rooms with a standard, plus ${f0(t.other)} m2 drawn in rooms with none: ${Math.round(t.subscription * 100)}% of the budget (${f0(t.requiredPerHousehold)} m2 per household against ${BUDGET.value})`);
   lines.push(`  ${pad('room', 44)} ${pad('serves', 30)} ${'peak'.padStart(6)} ${'need m2'.padStart(8)} ${'share m2'.padStart(8)} ${'drawn m2'.padStart(8)} ${'ratio'.padStart(6)}  verdict`);
-  for (const r of reportLines(report).slice(0, max)) lines.push(`  ${pad(r.room, 44)} ${pad(r.serves, 30)} ${num(r.users, 6)} ${num(r.required)} ${num(r.balanced)} ${num(r.drawn)} ${String(Math.round(r.ratio * 100) / 100).padStart(6)}  ${r.verdict}${r.why ? ' (by choice: ' + r.why + ')' : ''}${r.declared ? '' : ' *'}`);
+  for (const r of reportLines(report).slice(0, max)) lines.push(`  ${pad(r.room, 44)} ${pad(r.serves, 30)} ${num(r.users, 6)} ${num(r.required)} ${num(r.balanced)} ${num(r.drawn)} ${String(Math.round(r.ratio * 100) / 100).padStart(6)}  ${r.verdict}${r.whyOwn ? ' (by choice: ' + r.whyOwn + ')' : ''}${r.declared ? '' : ' *'}`);
   if (report.undeclared.length) lines.push(`  * who the room serves is inferred, not declared (${report.undeclared.length} rooms)`);
+  for (const q of sharedWhys(reportLines(report))) lines.push(`  by choice, for ${q.where}: ${q.why}`);
   for (const l of report.linked) lines.push(`  linked ${pad(l.rule, 9)} ${pad(l.floorName, 30)} needs ${num(l.need, 7)} m2, has ${num(l.have, 7)} m2  ${l.verdict}`);
   return lines.join('\n');
+}
+/** The reasons stated once for a floor or the building, as a short list under a table ('' when there are none). */
+export function whyNotesHtml(lines) {
+  const w = sharedWhys(lines);
+  return w.length ? `<ul class="prog__why">${w.map((q) => `<li><strong>By choice, for ${escH(q.where)}:</strong> ${escH(q.why)}</li>`).join('')}</ul>` : '';
 }
 /** The programme report as an HTML fragment: a collapsible section with one row and a pair of bars per kind of room. */
 export function programmeHtml(report, { id = 'b', tiers = null } = {}) {
@@ -710,9 +736,9 @@ export function programmeHtml(report, { id = 'b', tiers = null } = {}) {
   for (const r of rows) {
     const m = Math.max(r.drawn, r.balanced, 1e-9), wd = Math.max(1, Math.round((r.drawn / m) * 100)), wb = Math.max(1, Math.round((r.balanced / m) * 100));
     h += `<tr><th scope="row">${escH(r.room)}${r.declared ? '' : ' <span class="tag" title="who it serves is inferred from its floor and size">inferred</span>'}</th><td>${escH(r.serves)}</td><td class="num">${f0(r.users)} <small>${escH(r.unit)}</small></td><td class="num">${f0(r.required)}</td><td class="num">${f0(r.balanced)}</td><td class="num">${f0(r.drawn)}</td>`
-      + `<td><span class="prog__bars" role="img" aria-label="drawn ${f0(r.drawn)} square metres, share ${f0(r.balanced)}"><i class="d" style="width:${wd}%"></i><i class="s" style="width:${wb}%"></i></span></td><td><span class="prog__v ${cls(r.verdict)}">${escH(r.verdict)}</span> <small>&times;${Math.round(r.ratio * 100) / 100}${r.why ? ' · by choice: ' + escH(r.why) : ''}</small></td></tr>`;
+      + `<td><span class="prog__bars" role="img" aria-label="drawn ${f0(r.drawn)} square metres, share ${f0(r.balanced)}"><i class="d" style="width:${wd}%"></i><i class="s" style="width:${wb}%"></i></span></td><td><span class="prog__v ${cls(r.verdict)}">${escH(r.verdict)}</span> <small>&times;${Math.round(r.ratio * 100) / 100}${r.whyOwn ? ' · by choice: ' + escH(r.whyOwn) : ''}</small></td></tr>`;
   }
-  h += '</tbody></table></div>';
+  h += '</tbody></table></div>' + whyNotesHtml(rows);
   if (report.linked.length) {
     h += `<div class="table-scroll" tabindex="0" role="region" aria-label="Rooms that depend on each other"><table class="sched prog__table"><caption>Rooms that depend on each other</caption><thead><tr><th scope="col">Rule</th><th scope="col">Floor</th><th scope="col">For</th><th scope="col" class="num">Needs</th><th scope="col" class="num">Drawn</th><th scope="col">Verdict</th></tr></thead><tbody>`;
     for (const l of report.linked) h += `<tr><th scope="row">${escH(linkedRatios[l.rule].label)}</th><td>${escH(l.floorName)}</td><td>${escH(l.of.join(', ')).replace(/ m2\)/g, ' m&sup2;)')}</td><td class="num">${f0(l.need)}</td><td class="num">${f0(l.have)}</td><td><span class="prog__v ${cls(l.verdict)}">${escH(l.verdict)}</span></td></tr>`;

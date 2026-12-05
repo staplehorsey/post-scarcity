@@ -50,7 +50,8 @@ export function renderCutaway(b, opts = {}) {
   const cutFloor = byLevel || model.floors.find((f) => f.id === opts.floor) || model.floors.find((f) => f.units.length) || model.floors[0];
   const cutLevel = opts.level != null && cutFloor.levelList.includes(opts.level) ? opts.level : cutFloor.levelList[Math.floor(cutFloor.levelList.length / 2)];
   const cut = levels.find((l) => l.level === cutLevel) || levels[0];
-  const gap = opts.gap ?? 7, wallH = 1.25;
+  // walls cut at 1.2 m; a double-height floor (the tall venues) is cut twice as high, so it reads as the tall room it is
+  const gap = opts.gap ?? 7, wallH = cut.floor.height > 6 ? 2.6 : 1.25;
   // the floors above float clear of the lifted floor: by the depth the plate takes on the drawing, plus a little
   const span = (Math.max(bb.w, bb.h) * 2) * S * 0.95 + 5;
   const zOf = (l) => l.z + (l.level > cut.level ? gap + span : l.level === cut.level ? gap : 0);
@@ -81,7 +82,8 @@ export function renderCutaway(b, opts = {}) {
     for (const pl of plates) s += poly(pl.map((q) => P(q, zt)), `fill="${fill}" stroke="rgba(43,42,40,.55)" stroke-width="0.7" stroke-linejoin="round"`);
     return `${s}</g>`;
   };
-  const kindFill = (fl) => (fl.roof ? '#c9dcbc' : fl.units.length ? '#efe7d6' : fl.levelList.includes(0) ? '#e6cdb6' : '#ecd9c4');
+  // shared floors: the ground floor, the club floors, and (darker) a double-height floor for the tall venues
+const kindFill = (fl) => (fl.roof ? '#c9dcbc' : fl.units.length ? '#efe7d6' : fl.levelList.includes(0) ? '#e6cdb6' : fl.height > 6 ? '#d7ae8f' : '#ecd9c4');
 
   // ---- the stack below the cut
   for (const l of levels) if (l.level < cut.level) out.push(slab(l.floor.plate, zOf(l), zOf(l) + l.floor.height - 0.25, kindFill(l.floor), 1, `data-level="${l.level}"`));

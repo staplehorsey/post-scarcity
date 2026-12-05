@@ -15,7 +15,7 @@ import { chooseZoning, zoneAreas, bandPoly, bandArea, validRanges, runArea, buil
 import { generateBuilding, canonical, packCompact } from '../src/plangen/building.js';
 import { generate, classifyHomes, generateForCity, homeOf } from '../src/plangen/index.js';
 import { layoutHome } from '../src/plangen/home.js';
-import { HOUSEHOLDS, HOUSEHOLD_IDS, residentsProgramme, openProgramme, catchmentFor } from '../src/plangen/programme.js';
+import { HOUSEHOLDS, HOUSEHOLD_IDS, residentsProgramme } from '../src/plangen/programme.js';
 import { largestRect, annulusSplit, isSimple, rng, hashSeed } from '../src/plangen/poly.js';
 import { renderCutaway } from '../src/plangen/cutaway.js';
 import { runMatrix, DEFAULT_MATRIX } from '../src/plangen/harness.js';
@@ -260,27 +260,43 @@ test('city buildings: the footprint comes from the map record, the seed from its
   const wing = generateForCity({ id: '31.7.5', form: 2, hu: 35, hv: 13.5, angle: -0.2, wing: { hu: 13.5, hv: 17 }, floors: 8 }, { validate: false });
   assert.ok(wing.ok && wing.meta.homesPerFloor >= 2);
 });
-test('two tiers of shared rooms: residents\' rooms from the toolkit demand model, open rooms with a catchment; together 185.81 m2 a household', () => {
+test('three kinds of shared room (phase H6): residents\' rooms from the toolkit demand model, open rooms with a basis (city-model venues and the long tail); together 185.81 m2 a household', () => {
   const res = residentsProgramme({ households: 24, residents: 70, mix: 'families' });
   assert.ok(res.length >= 5 && res.every((r) => TYPES[r.type] && r.access === 'residents'));
-  const open = openProgramme({ budget: 3000, seed: 4 });
-  assert.ok(open.reduce((s, r) => s + r.area, 0) >= 3000, 'the list offers at least the budget');
-  assert.ok(open.every((r) => r.access === 'open' && TYPES[r.type] && r.area >= 80 && r.area <= 270));
-  assert.notDeepEqual(openProgramme({ budget: 3000, seed: 5 }).map((r) => r.type).slice(0, 4), open.map((r) => r.type).slice(0, 4), 'neighbouring buildings start with different rooms');
-  const c = catchmentFor('library', 190, 60);
-  assert.equal(c.use, 'library');
-  assert.ok(c.catchment > 500 && c.catchment < 20000, `catchment ${c.catchment}`);
   const g = gen('square', { storeys: 9, seed: 7 });
   const model = resolveBuilding(g.building);
   const commons = model.floors.flatMap((f) => f.spaces.filter((s) => s.cat === 'commons').map((s) => ({ s, f })));
-  for (const { s, f } of commons) { const spec = f.spec.spaces.find((q) => q.id === s.id); assert.ok(spec.access === 'open' || spec.access === 'residents', `${f.id} ${s.id} (${s.name}) declares no tier`); assert.ok(spec.serves, `${s.id} declares no serves`); }
-  // open rooms are never on a floor with front doors, and the ground floor is all open
-  for (const { s, f } of commons) { const spec = f.spec.spaces.find((q) => q.id === s.id); if (spec.access === 'open') assert.equal(f.units.length, 0, `${s.name} is open to the public on a floor of homes`); }
+  for (const { s, f } of commons) {
+    const spec = f.spec.spaces.find((q) => q.id === s.id);
+    assert.ok(spec.access === 'open' || spec.access === 'residents', `${f.id} ${s.id} (${s.name}) declares no tier`);
+    if (spec.access === 'residents') assert.ok(spec.serves, `${s.id} declares no serves`);
+    else {
+      // an open room says what it is: a whole standard venue of the city model, or a catalogue venue for a capacity; never its own catchment
+      assert.ok(['demand', 'abundance'].includes(spec.basis), `${f.id} ${s.id} (${s.name}): open room with no basis`);
+      assert.ok(spec.venue, `${s.id}: no venue`);
+      assert.equal(spec.serves, undefined, `${s.id} declares its own catchment`);
+      if (spec.basis === 'abundance') assert.ok(Number.isInteger(spec.capacity), `${s.id}: no capacity`); else assert.ok(Number.isInteger(spec.count), `${s.id}: no count`);
+      assert.equal(f.units.length, 0, `${s.name} is open to the public on a floor of homes`);
+    }
+  }
   assert.ok(g.meta.tiers.open > 0 && g.meta.tiers.residents > 0);
   near((g.meta.tiers.open + g.meta.tiers.residents) / g.meta.households, COMMONS_TARGET, COMMONS_TARGET * 0.02);
   const v = validateBuilding(g.building);
-  assert.ok(!v.errors.some((e) => /^programme|^open-|no-access|public-into-landing|commons-is-route/.test(e.rule)), v.errors.map((e) => e.rule).join(','));
-  assert.equal(g.meta.openFits, g.meta.openVenues, 'every open venue fits its declared catchment');
+  assert.ok(!v.errors.some((e) => /^programme|^open-|^abundance-|^demand-|no-access|public-into-landing|commons-is-route/.test(e.rule)), v.errors.map((e) => `${e.rule}: ${e.msg}`).join('\n'));
+  // the venues: one of each kind, several families, listed with what they hold and the level they are on
+  const ab = g.meta.venues.filter((q) => q.basis === 'abundance');
+  assert.ok(ab.length >= 3, `${ab.length} long-tail venues`);
+  assert.equal(new Set(ab.map((q) => q.id)).size, ab.length, 'one of each kind');
+  assert.ok(new Set(ab.map((q) => q.family)).size >= 3, 'from several families');
+  for (const q of g.meta.venues) assert.ok(q.holds && Number.isInteger(q.level) && q.name, JSON.stringify(q));
+  // every shared floor is a floor type of its own, named by what is on it
+  const shared = g.building.floors.filter((f) => !f.roof && !(f.units && f.units.length));
+  assert.ok(shared.every((f) => !Array.isArray(f.levels) || f.levels[0] === f.levels[1]), 'a shared floor type stands for one level');
+  assert.ok(shared.every((f) => !/^Club floor/.test(f.name)), shared.map((f) => f.name).join('; '));
+  // neighbours differ
+  const other = gen('square', { storeys: 9, seed: 8 }).meta.venues.filter((q) => q.basis === 'abundance').map((q) => q.id);
+  const same = ab.filter((q) => other.includes(q.id)).length;
+  assert.ok(same < ab.length, 'another seed gives another assortment');
 });
 
 // ---------------------------------------------------------------- stage 3: repair and thresholds

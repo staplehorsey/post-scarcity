@@ -922,6 +922,25 @@ function drawSightlines(list, ppm) {
  * opts: width (px the drawing will be shown at) or pxPerM; furniture (true), dims (false), daylight (false),
  * labels (true), notes (true), route (false | true | route id), sight (false: draw the declared sightlines), title (true), standalone (embed the stylesheet).
  */
+/**
+ * The caption over one level of a home on several levels, counted from its front door: parts run bottom to top, and a walk-down home is
+ * entered at its upper level (entryLevel 1), so its other level is the lower one. "Entry level", "Upper level" / "Lower level" for a home on
+ * two levels; "Level +1", "Level -1"... beyond that.
+ */
+export function levelCaption(k, entry, count) {
+  if (k === entry) return 'Entry level';
+  const d = k - entry;
+  if (count === 2) return d > 0 ? 'Upper level' : 'Lower level';
+  return `Level ${d > 0 ? '+' : '−'}${Math.abs(d)}`;
+}
+/**
+ * What a floor holds of homes whose front doors are on another floor: the upper levels of walk-up homes entered below, the lower levels of
+ * walk-down homes entered above, or both.
+ */
+export function otherLevelsText(units) {
+  const up = units.some((p) => !p.isEntry && p.part > (p.base.entryLevel ?? 0)), down = units.some((p) => !p.isEntry && p.part < (p.base.entryLevel ?? 0));
+  return up && down ? 'levels of homes entered from the floors above and below' : down ? 'lower levels of the homes above' : 'upper levels of the homes below';
+}
 export function renderUnit(b, unitId, opts = {}) {
   const model = resolveBuilding(b);
   const un0 = model.units.get(unitId);
@@ -948,7 +967,7 @@ export function renderUnit(b, unitId, opts = {}) {
     hits += L.hits;
     if (multi) {
       const x = fb.x0 + offs[k];
-      caps += `<text class="lv-cap" x="${u(x)}" y="${u(fb.y0 - (dimPx + 10) / ppm)}" font-size="${u(12 / ppm)}">${k === 0 ? 'Entry level' : k === 1 && parts.length === 2 ? 'Upper level' : `Level ${k}`}</text>`
+      caps += `<text class="lv-cap" x="${u(x)}" y="${u(fb.y0 - (dimPx + 10) / ppm)}" font-size="${u(12 / ppm)}">${levelCaption(k, un0.entryLevel ?? 0, parts.length)}</text>`
         + `<text class="lv-sub" x="${u(x + 86 / ppm)}" y="${u(fb.y0 - (dimPx + 10) / ppm)}" font-size="${u(9 / ppm)}">${areaText(un0.partPrivate[k])} · the stair lines up across the two plans</text>`;
     }
   });
@@ -1164,7 +1183,7 @@ export function renderFloor(b, floorId, opts = {}) {
   const lv = opts.level != null ? `Level ${opts.level}` : fl.n > 1 ? (fl.every > 1 ? `Levels ${fl.levelList.join(', ')}` : `Levels ${fl.from} to ${fl.to}`) : fl.from === 0 ? 'Ground level' : `Level ${fl.from}`;
   const row = model.schedule.floors.find((f) => f.id === fl.id);
   const nHomes = fl.units.filter((q) => q.isEntry).length;
-  const sub = `${lv}${fl.variant ? ` · ${fl.variant}` : ''}${vote && vote.ok ? ` · voted in ${vote.year}` : ''} · ${nHomes ? `${nHomes} front doors · ` : fl.units.length ? 'upper levels of the homes below · ' : ''}${fmtM2(row.plate, 0)} m² plate${row.commons ? ` · ${fmtM2(row.commons, 0)} m² commons` : ''}`;
+  const sub = `${lv}${fl.variant ? ` · ${fl.variant}` : ''}${vote && vote.ok ? ` · voted in ${vote.year}` : ''} · ${nHomes ? `${nHomes} front doors · ` : fl.units.length ? `${otherLevelsText(fl.units)} · ` : ''}${fmtM2(row.plate, 0)} m² plate${row.commons ? ` · ${fmtM2(row.commons, 0)} m² commons` : ''}`;
   let title = opts.title === false ? '' : titleBlock(vb, ppm, opts.titleText || fl.name, opts.subText || sub, labels.keys, model.north);
   if (vote && vote.ok && opts.title !== false) {
     // the badge sits above the title, at the left of the title strip
