@@ -5,9 +5,9 @@
 //   renderSection(building, opts)         the stack of levels, cut looking north
 //   renderAxon(building, opts)            exploded axonometric of the floor types
 //   renderSchedule(building)              the computed area schedule, as an HTML table
-import { polyArea, bbox, centroid, pointInPoly, segDist, dist, polysOverlap, outwardNormal, round, rect as mkRect } from './geom.js';
+import { polyArea, bbox, centroid, pointInPoly, segDist, dist, polysOverlap, outwardNormal, round, rect as mkRect, obb, isOrtho, isRectAny, lineMeet } from './geom.js';
 import { resolveBuilding, CATEGORY_LABEL, fmtM2, fmtSqft, PRIVATE_TARGET, COMMONS_TARGET, transformUnit, unitPart, floorView } from './schema.js';
-import { validateUnit, unitWindows, unitSightline, floorSightline, compassOf } from './validate.js';
+import { validateUnit, unitWindows, unitSightline, floorSightline, compassOf, voteOf } from './validate.js';
 import { sunStudy } from './analysis.js';
 import { translateT } from './geom.js';
 import { drawFurniture, clump, tree, rng, n as n3 } from './furniture.js';
@@ -102,6 +102,19 @@ svg.hp{display:block;width:100%;height:auto;background:var(--paper);color:var(--
 .hp .title{font-family:var(--font-display);font-weight:600;letter-spacing:-.005em}
 .hp .sub{fill:var(--ink-2)}
 .hp .legend{fill:var(--ink-2)}
+.hp .zone{stroke-width:calc(var(--lw)*.7px);stroke-linejoin:round;pointer-events:none}
+.hp .zone-public{fill:var(--accent);fill-opacity:.07;stroke:var(--accent);stroke-opacity:.75;stroke-dasharray:7 3 1.5 3}
+.hp .zone-home{fill:var(--green);fill-opacity:.07;stroke:var(--green);stroke-opacity:.75;stroke-dasharray:2 3}
+.hp .zone-residents{fill:none;stroke:var(--ink-3);stroke-opacity:.8;stroke-dasharray:1 3}
+.hp .tier{stroke-width:calc(var(--lw)*.8px);stroke-linejoin:round;pointer-events:none}
+.hp .tier-open{fill:var(--accent);fill-opacity:.13;stroke:var(--accent);stroke-opacity:.7}
+.hp .tier-residents{fill:var(--water);fill-opacity:.15;stroke:var(--water);stroke-opacity:.75}
+.hp .tier-undeclared{fill:none;stroke:var(--ink-3);stroke-dasharray:2 2}
+.hp .vote{fill:var(--water);stroke:none}
+.hp .vote-t{fill:var(--paper);font-weight:600;dominant-baseline:central}
+.hp .deck-mark{fill:var(--accent);stroke:none}
+.hp .deck-t{fill:var(--accent);font-weight:600}
+.hp .f-label{fill:var(--ink-2);font-family:var(--font-ui);font-weight:500;text-anchor:middle;dominant-baseline:central;paint-order:stroke;stroke:var(--paper);stroke-opacity:.85;stroke-linejoin:round}
 .hp .bar-a{fill:var(--ink);stroke:var(--ink);stroke-width:calc(var(--lw)*.6px)}
 .hp .bar-b{fill:var(--paper);stroke:var(--ink);stroke-width:calc(var(--lw)*.6px)}
 .hp .north{fill:none;stroke:var(--ink);stroke-width:calc(var(--lw)*.8px)}
@@ -188,17 +201,55 @@ function openingsOn(wall, openings) {
   return out.sort((a, b) => a[0] - b[0]);
 }
 
+/**
+ * Walls as poché. Each wall is a rectangle on its centre line. Where walls meet square (or run on in line) each is carried half a
+ * thickness past the corner, as always. Where they meet at any other angle the rectangles stop at the corner and the open side of
+ * the joint is filled with a mitre: the quadrilateral out to where the two outer faces meet (a bevel if that point is more than
+ * 2.5 thicknesses away, as at a very sharp corner). So a 16 degree joint or a triangular room draws a clean corner.
+ */
 function drawWalls(walls, openings, thInt = TH.int) {
   let poche = '', rails = '', lines = '', open = '';
+  const K = (q) => `${Math.round(q[0] * 500)},${Math.round(q[1] * 500)}`;
+  const ends = new Map();
+  for (const w of walls) {
+    if (w.type !== 'ext' && w.type !== 'int') continue;
+    const len = dist(w.a, w.b);
+    if (len < 1e-6) continue;
+    w.th = w.type === 'ext' ? TH.ext : thInt;
+    const d = [(w.b[0] - w.a[0]) / len, (w.b[1] - w.a[1]) / len];
+    for (const [key, v, dir] of [['a', w.a, d], ['b', w.b, [-d[0], -d[1]]]]) { const k = K(v); (ends.get(k) || ends.set(k, []).get(k)).push({ w, key, v, dir, th: w.th }); }
+  }
+  // a corner is skew when two of its walls are neither in line nor square to each other
+  for (const list of ends.values()) {
+    if (list.length < 2) continue;
+    let skew = false;
+    for (let i = 0; i < list.length && !skew; i++) for (let j = i + 1; j < list.length; j++) {
+      const cr = Math.abs(list[i].dir[0] * list[j].dir[1] - list[i].dir[1] * list[j].dir[0]), dt = Math.abs(list[i].dir[0] * list[j].dir[0] + list[i].dir[1] * list[j].dir[1]);
+      if (cr > 0.02 && dt > 0.02) { skew = true; break; }
+    }
+    if (!skew) continue;
+    for (const e of list) e.w['skew_' + e.key] = true;
+    const srt = list.slice().sort((p, q) => Math.atan2(p.dir[1], p.dir[0]) - Math.atan2(q.dir[1], q.dir[0]));
+    for (let i = 0; i < srt.length; i++) {
+      const p = srt[i], q = srt[(i + 1) % srt.length];
+      let phi = Math.atan2(q.dir[1], q.dir[0]) - Math.atan2(p.dir[1], p.dir[0]);
+      if (srt.length === 1 || phi <= 0) phi += 2 * Math.PI;
+      if (phi <= Math.PI + 0.02) continue; // the two rectangles already meet or overlap on this side
+      const V = p.v;
+      const c1 = [V[0] - p.dir[1] * p.th / 2, V[1] + p.dir[0] * p.th / 2], c2 = [V[0] + q.dir[1] * q.th / 2, V[1] - q.dir[0] * q.th / 2];
+      const X = lineMeet(c1, p.dir, c2, q.dir);
+      const poly = X && dist(X, V) <= 2.5 * Math.max(p.th, q.th) ? [V, c1, X, c2] : [V, c1, c2];
+      poche += 'M' + poly.map(([x, y]) => `${u(x)} ${u(y)}`).join('L') + 'Z';
+    }
+  }
   for (const w of walls) {
     const len = dist(w.a, w.b);
     if (len < 1e-6) continue;
     const ux = (w.b[0] - w.a[0]) / len, uy = (w.b[1] - w.a[1]) / len, nx = -uy, ny = ux;
     if (w.type === 'ext' || w.type === 'int') {
-      const th = w.type === 'ext' ? TH.ext : thInt;
-      w.th = th;
+      const th = w.th;
       const gaps = openingsOn(w, openings);
-      let t = -th / 2;
+      let t = w.skew_a ? 0 : -th / 2;
       const piece = (t1, t2) => {
         if (t2 - t1 < 0.01) return;
         const p = [[w.a[0] + ux * t1 + nx * th / 2, w.a[1] + uy * t1 + ny * th / 2], [w.a[0] + ux * t2 + nx * th / 2, w.a[1] + uy * t2 + ny * th / 2],
@@ -206,7 +257,7 @@ function drawWalls(walls, openings, thInt = TH.int) {
         poche += 'M' + p.map(([x, y]) => `${u(x)} ${u(y)}`).join('L') + 'Z';
       };
       for (const [g1, g2] of gaps) { piece(t, g1); t = g2; }
-      piece(t, len + th / 2);
+      piece(t, len + (w.skew_b ? 0 : th / 2));
     } else if (w.type === 'rail') {
       w.th = 0.1;
       const gaps = openingsOn(w, openings);
@@ -283,7 +334,17 @@ function roomTone(r, id, polys) {
   return `<path class="${cls}" d="${d}"/>${extra}`;
 }
 
+const rotPt = (deg, o) => { const r = (deg * Math.PI) / 180, cs = Math.cos(r), sn = Math.sin(r); return ([x, y]) => [o[0] + (x - o[0]) * cs - (y - o[1]) * sn, o[1] + (x - o[0]) * sn + (y - o[1]) * cs]; };
 function drawCore(c, id) {
+  if (!c._local && !isOrtho(c.poly)) {
+    // a core (or a home's own stair) standing at an angle: drawn in its own frame, long side level, then turned into place;
+    // one that is not a rectangle (a stair in a triangular joint) is clipped to its outline
+    const o = obb(c.poly), local = c.poly.map(rotPt(-o.angle, o.c));
+    const lb = bbox(local), inner = drawCore({ ...c, poly: local, bbox: lb, _local: true }, id);
+    const cid = `${id}-cc${++_uid}`;
+    const clip = isRectAny(c.poly) ? '' : `<clipPath id="${cid}"><path d="${pathOf([local])}"/></clipPath>`;
+    return `<g class="g-core-turned" transform="rotate(${round(o.angle, 3)} ${u(o.c[0])} ${u(o.c[1])})"${clip ? ` clip-path="url(#${cid})"` : ''}>${clip}${inner}</g>`;
+  }
   const b = c.bbox, long = b.w >= b.h;
   let s = `<path class="rm ${c.kind === 'riser' ? 'rm-over' : 'rm-circ'}" d="${pathOf([c.poly])}"/>`;
   if (c.kind === 'stair') {
@@ -411,41 +472,50 @@ function fitLabels(reqs, ctx) {
     const ps = [[box.x0 - pad, box.y0 - pad], [box.x1 + pad, box.y0 - pad], [box.x1 + pad, box.y1 + pad], [box.x0 - pad, box.y1 + pad], [(box.x0 + box.x1) / 2, box.y0 - pad], [(box.x0 + box.x1) / 2, box.y1 + pad]];
     return polys.some((p) => ps.every((q) => pointInPoly(q, p)));
   };
-  const emit = (L, cx, cy, anchor = 'middle') => {
+  const emit = (L, cx, cy, ang = 0) => {
     let y = cy - L.h / 2 + L.fs * 0.1, s = '';
     for (const q of L.rows) {
       y += q.fs * 1.24;
-      const at = `x="${u(cx)}" y="${u(y - q.fs * 0.3)}" font-size="${u(q.fs)}"`;
+      // a label in a room that stands at an angle is set along the room: laid out in the room's own frame, then turned with it
+      const at = `x="${u(cx)}" y="${u(y - q.fs * 0.3)}" font-size="${u(q.fs)}"${ang ? ` transform="rotate(${round(ang, 3)})"` : ''}`;
       halo += `<text class="lb lb-h ${q.cls}" ${at} stroke-width="${u(q.fs * 0.36)}">${esc(q.t)}</text>`;
       s += `<text class="lb ${q.cls}" ${at}>${esc(q.t)}</text>`;
     }
-    void anchor;
     return s;
   };
   for (const r of order) {
     const fsr = fs0 * (r.scale || 1);
     let done = false;
     const c0 = r.at || centroid(r.polys.slice().sort((a, b) => polyArea(b) - polyArea(a))[0]);
+    // r.angle: the room stands at that angle (degrees clockwise). The search runs in the room's own frame (turned back about the
+    // origin); boxes are compared with those already placed by their bounding boxes on the sheet.
+    const ang = r.angle || 0;
+    const back = ang ? rotPt(-ang, [0, 0]) : null, fwd = ang ? rotPt(ang, [0, 0]) : null;
+    const polysL = ang ? r.polys.map((q) => q.map(back)) : r.polys;
+    const bL = ang ? bbox(polysL.flat()) : r.bbox, c0L = ang ? back(c0) : c0;
+    const blocksL = ang ? (r.blockPolys || []).map((q) => bbox(q.map(back))) : r.blocks || [];
+    const onSheet = (box) => (ang ? bbox([[box.x0, box.y0], [box.x1, box.y0], [box.x1, box.y1], [box.x0, box.y1]].map(fwd)) : box);
     for (const L of layouts(r, fsr)) {
-      const b = r.bbox, pad = Math.min(0.12, fsr * 0.25);
+      const b = bL, pad = Math.min(0.12, fsr * 0.25);
       if (L.w + 2 * pad > b.w || L.h + 2 * pad > b.h) continue;
       const step = Math.max(0.2, Math.min(b.w, b.h) / 12);
       let best = null;
       for (let y = b.y0 + L.h / 2 + pad; y <= b.y1 - L.h / 2 - pad + 1e-6; y += step) {
         for (let x = b.x0 + L.w / 2 + pad; x <= b.x1 - L.w / 2 - pad + 1e-6; x += step) {
           const box = { x0: x - L.w / 2, y0: y - L.h / 2, x1: x + L.w / 2, y1: y + L.h / 2 };
-          if (!inside(box, r.polys, pad)) continue;
-          if (placed.some((q) => boxesHit(q, box, fsr * 0.15))) continue;
+          if (!inside(box, polysL, pad)) continue;
+          const sheetBox = onSheet(box);
+          if (placed.some((q) => boxesHit(q, sheetBox, fsr * 0.15))) continue;
           let ov = 0;
-          for (const q of r.blocks || []) ov += interArea(q, box);
+          for (const q of blocksL) ov += interArea(q, box);
           const frac = ov / (L.w * L.h);
-          const score = frac * 6 + Math.hypot(x - c0[0], y - c0[1]) / Math.max(b.w, b.h);
-          if (!best || score < best.score) best = { score, frac, x, y, box };
+          const score = frac * 6 + Math.hypot(x - c0L[0], y - c0L[1]) / Math.max(b.w, b.h);
+          if (!best || score < best.score) best = { score, frac, x, y, box: sheetBox };
         }
       }
       if (best && best.frac <= L.lim) {
         placed.push(best.box);
-        svg += emit(L, best.x, best.y);
+        svg += emit(L, best.x, best.y, ang);
         done = true;
         break;
       }
@@ -556,6 +626,25 @@ function dimString(points, at, horizontal, ppm, side = -1) {
   return s;
 }
 
+/** A dimension along a wall at any angle: a line parallel to a-b, `off` metres out along the unit normal n, ticks at both ends, the length written along it. */
+function dimAligned(a, b, n, off, ppm) {
+  const fs = 8.5 / ppm, tick = 3.2 / ppm, len = dist(a, b);
+  if (len < 0.3) return '';
+  const p = [a[0] + n[0] * off, a[1] + n[1] * off], q = [b[0] + n[0] * off, b[1] + n[1] * off];
+  const d = [(q[0] - p[0]) / len, (q[1] - p[1]) / len];
+  let s = `<path class="dim" d="M${u(p[0])} ${u(p[1])}L${u(q[0])} ${u(q[1])}"/>`;
+  for (const v of [p, q]) {
+    const t1 = [(d[0] + n[0]) * tick, (d[1] + n[1]) * tick];
+    s += `<path class="dim-tick" d="M${u(v[0] - t1[0])} ${u(v[1] - t1[1])}L${u(v[0] + t1[0])} ${u(v[1] + t1[1])}"/><path class="dim" d="M${u(v[0] - n[0] * tick * 1.6)} ${u(v[1] - n[1] * tick * 1.6)}L${u(v[0] + n[0] * tick * 1.6)} ${u(v[1] + n[1] * tick * 1.6)}"/>`;
+  }
+  const t = round(len, 2).toFixed(len % 1 ? (round(len * 10) % 1 ? 2 : 1) : 1);
+  if (textW(t, fs) > len * 0.92) return s;
+  let ang = (Math.atan2(d[1], d[0]) * 180) / Math.PI;
+  if (ang > 90) ang -= 180; else if (ang <= -90) ang += 180; // never upside down
+  const m = [(p[0] + q[0]) / 2 + n[0] * 4 / ppm, (p[1] + q[1]) / 2 + n[1] * 4 / ppm];
+  return s + `<text class="dim-t" dominant-baseline="central" transform="translate(${u(m[0])} ${u(m[1])}) rotate(${round(ang, 2)})" font-size="${u(fs)}">${t}</text>`;
+}
+
 function uniqSorted(vals, tol = 0.05) {
   const out = [];
   for (const v of vals.slice().sort((a, b) => a - b)) if (!out.length || v - out[out.length - 1] > tol) out.push(v);
@@ -623,7 +712,12 @@ export function routeStops(routeObj, floorId) {
   return out;
 }
 
-const dimsText = (r) => (r.isRect ? `${round(r.bbox.w, 2)} × ${round(r.bbox.h, 2)} m` : `about ${round(r.bbox.w, 1)} × ${round(r.bbox.h, 1)} m`);
+/** The size of a room for the readout: its own length and width at whatever angle it stands (a rectangle exactly, any other shape "about"). */
+function dimsText(r) {
+  const poly = r.poly || (r.parts && r.parts.length === 1 ? r.parts[0] : null);
+  if (poly && !isOrtho(poly)) { const o = obb(poly); return isRectAny(poly) ? `${round(o.w, 2)} × ${round(o.h, 2)} m` : `about ${round(o.w, 1)} × ${round(o.h, 1)} m`; }
+  return r.isRect ? `${round(r.bbox.w, 2)} × ${round(r.bbox.h, 2)} m` : `about ${round(r.bbox.w, 1)} × ${round(r.bbox.h, 1)} m`;
+}
 
 function hitFor(polys, d) {
   const label = `${d.name}, ${round(d.area, 1)} square metres${d.dims ? ', ' + d.dims.replace('×', 'by') : ''}${d.note ? '. ' + d.note : ''}`;
@@ -669,6 +763,49 @@ function titleBlock(vb, ppm, title, sub, keys, north, extra = '') {
   return s + extra;
 }
 
+/** The `label` of a piece of furniture (f('workbench', x, y, { label: 'Lathe' })), written on it once there is room to read it. */
+function furnitureLabels(list, ppm) {
+  const fs = Math.max(6.5, Math.min(9, ppm * 0.9)) / ppm;
+  let s = '';
+  for (const it of list) {
+    if (!it.label || Math.max(it.w, it.d) * ppm < 14) continue;
+    const c = centroid(it.poly);
+    s += `<text class="f-label" x="${u(c[0])}" y="${u(c[1])}" font-size="${u(fs)}" stroke-width="${u(fs * 0.28)}">${esc(it.label)}</text>`;
+  }
+  return s ? `<g class="g-flabels">${s}</g>` : '';
+}
+/** Who may be where: a light tone and a broken line round the rooms of each zone, and a line of legend. Drawn only on floors that mix zones. */
+const ZONE_NAME = { public: 'Open to the public', residents: 'Residents only', home: 'Part of a home' };
+function zoneLayer(spaces, ppm) {
+  const zs = [...new Set(spaces.filter((q) => q.cat !== 'void').map((q) => q.zone || 'residents'))];
+  if (zs.length < 2 && !zs.includes('public') && !zs.includes('home')) return { svg: '', h: 0, draw: () => '' };
+  let svg = '';
+  for (const z of zs) { const parts = spaces.filter((q) => q.cat !== 'void' && (q.zone || 'residents') === z && (z !== 'residents' || q.cat === 'commons')).flatMap((q) => q.parts); if (parts.length) svg += `<path class="zone zone-${esc(z)}" d="${pathOf(parts)}"/>`; }
+  const fs = 9 / ppm, lh = 16 / ppm;
+  return { svg: `<g class="g-zones">${svg}</g>`, h: lh + 6 / ppm, draw: (x, y) => {
+    let out = '', tx = x;
+    for (const z of zs) { const name = ZONE_NAME[z] || z; out += `<rect class="zone zone-${esc(z)}" x="${u(tx)}" y="${u(y + 3 / ppm)}" width="${u(16 / ppm)}" height="${u(10 / ppm)}"/><text class="legend" x="${u(tx + 22 / ppm)}" y="${u(y + 12 / ppm)}" font-size="${u(fs)}">${esc(name)}</text>`; tx += 22 / ppm + textW(name, fs) + 22 / ppm; }
+    return out;
+  } };
+}
+/**
+ * The two kinds of shared space: a warm tone on open rooms (the family of the public zone's tone) and a cool one on residents' rooms,
+ * each with a fine outline, and a line of legend. Drawn on any floor that has a commons room with `access` declared.
+ */
+const TIER_NAME = { open: 'Open rooms: neighbours come and go', residents: 'Residents’ rooms: private to the house, re-fitted by vote', undeclared: 'Not yet declared' };
+function tierLayer(spaces, ppm) {
+  const commons = spaces.filter((q) => q.cat === 'commons');
+  if (!commons.some((q) => q.access === 'open' || q.access === 'residents')) return { svg: '', h: 0, draw: () => '' };
+  const ks = ['open', 'residents', 'undeclared'].filter((k) => commons.some((q) => (q.access === 'open' || q.access === 'residents' ? q.access : 'undeclared') === k));
+  let svg = '';
+  for (const k of ks) svg += `<path class="tier tier-${k}" d="${pathOf(commons.filter((q) => (q.access === 'open' || q.access === 'residents' ? q.access : 'undeclared') === k).flatMap((q) => q.parts))}"/>`;
+  const fs = 9 / ppm, lh = 16 / ppm;
+  return { svg: `<g class="g-tiers">${svg}</g>`, h: lh + 6 / ppm, draw: (x, y) => {
+    let out = '', tx = x;
+    for (const k of ks) { const name = TIER_NAME[k]; out += `<rect class="tier tier-${k}" x="${u(tx)}" y="${u(y + 3 / ppm)}" width="${u(16 / ppm)}" height="${u(10 / ppm)}"/><text class="legend" x="${u(tx + 22 / ppm)}" y="${u(y + 12 / ppm)}" font-size="${u(fs)}">${esc(name)}</text>`; tx += 22 / ppm + textW(name, fs) + 22 / ppm; }
+    return `<g class="g-tier-legend">${out}</g>`;
+  } };
+}
 function legendRows(keys, ppm, widthM) {
   // lay the key legend out in columns; returns {svg(x,y), h}
   if (!keys.length) return { h: 0, draw: () => '' };
@@ -702,7 +839,7 @@ function unitLayers(un, id, ppm, opts) {
   let furn = '';
   if (opts.furniture !== false && ppm >= 8) {
     const show = ppm >= 13 ? un.furniture : un.furniture.filter((it) => it.w * it.d > 0.8 || it.lib.plant);
-    furn = `<g class="g-furn">${show.filter((it) => it.kind !== 'turn' || ppm >= 16).map((it) => drawFurniture({ ...it, m: it.m.map((v) => v * S) })).join('')}</g>`;
+    furn = `<g class="g-furn">${show.filter((it) => it.kind !== 'turn' || ppm >= 16).map((it) => drawFurniture({ ...it, m: it.m.map((v) => v * S) })).join('')}</g>` + furnitureLabels(show, ppm);
   }
   return { tones, walls, op, furn, hits };
 }
@@ -738,13 +875,28 @@ function daylightOverlay(un, step = 0.15) {
   return `<g class="g-daylight"><path class="sun" d="${sun}"/><path class="deep" d="${deep}"/></g>`;
 }
 
+const boxPoly = (q) => [[q.x0, q.y0], [q.x1, q.y0], [q.x1, q.y1], [q.x0, q.y1]];
+/** The angle labels in a shape should be set at: 0 for anything square to the sheet, else the tilt of its own rectangle (-45 to 45 degrees). */
+function labelAngle(poly) {
+  if (isOrtho(poly)) return 0;
+  const o = obb(poly);
+  if (polyArea(poly) < 0.6 * o.w * o.h) return 0; // too far from a rectangle for its long side to mean much
+  let a = o.angle;
+  if (a > 45) a -= 90; else if (a <= -45) a += 90;
+  return Math.abs(a) < 0.5 ? 0 : a;
+}
 function roomLabelReqs(un, opts = {}) {
-  return un.rooms.filter((r) => r.label !== false).map((r) => ({
-    name: r.void ? (opts.voidName ? opts.voidName(r) : 'Void') : r.label || r.name, area: r.area, note: opts.notes === false ? null : r.note, polys: [r.poly], bbox: r.bbox, showArea: !r.void && !r.stair,
-    // labels keep off furniture and off door swings
-    blocks: [...un.furniture.filter((it) => it.room === r.id && !it.lib.free).map((it) => bbox(it.poly)),
-      ...un.doors.filter((d) => (d.kind === 'hinged' || d.kind === 'double') && (d.into === r.id || (d.into == null && d.b === r.id))).map((d) => ({ x0: d.c[0] - d.w * 0.75, y0: d.c[1] - d.w * 0.75, x1: d.c[0] + d.w * 0.75, y1: d.c[1] + d.w * 0.75 }))],
-  })).filter((r) => r.name);
+  return un.rooms.filter((r) => r.label !== false).map((r) => {
+    const furn = un.furniture.filter((it) => it.room === r.id && !it.lib.free);
+    const swings = un.doors.filter((d) => (d.kind === 'hinged' || d.kind === 'double') && (d.into === r.id || (d.into == null && d.b === r.id))).map((d) => ({ x0: d.c[0] - d.w * 0.75, y0: d.c[1] - d.w * 0.75, x1: d.c[0] + d.w * 0.75, y1: d.c[1] + d.w * 0.75 }));
+    return {
+      name: r.void ? (opts.voidName ? opts.voidName(r) : 'Void') : r.label || r.name, area: r.area, note: opts.notes === false ? null : r.note, polys: [r.poly], bbox: r.bbox, showArea: !r.void && !r.stair,
+      // labels keep off furniture and off door swings
+      blocks: [...furn.map((it) => bbox(it.poly)), ...swings],
+      // a home placed at an angle: its labels run along its own walls
+      angle: opts.angle ?? labelAngle(r.poly), blockPolys: [...furn.map((it) => it.poly), ...swings.map(boxPoly)],
+    };
+  }).filter((r) => r.name);
 }
 
 /** Sightline overlay: a pale fan to what can be seen, fine dashed rays, an eye at the source. list: results of unitSightline / floorSightline. */
@@ -826,6 +978,12 @@ export function renderUnit(b, unitId, opts = {}) {
         const ys = uniqSorted(un.rooms.filter((r) => Math.abs(r.bbox.x0 - pb.x0) < 0.05).flatMap((r) => [r.bbox.y0, r.bbox.y1]).concat([pb.y0, pb.y1]));
         dims += dimString(ys, pb.x0 - 16 / ppm, false, ppm) + dimString([pb.y0, pb.y1], pb.x0 - 38 / ppm, false, ppm);
       }
+      // walls of the outline that run at an angle get a dimension of their own, set along the wall
+      if (!isOrtho(un.outline)) un.outline.forEach((a, i) => {
+        const c = un.outline[(i + 1) % un.outline.length];
+        if (Math.abs(a[0] - c[0]) < 1e-6 || Math.abs(a[1] - c[1]) < 1e-6) return;
+        dims += dimAligned(a, c, outwardNormal(un.outline, a, c), 14 / ppm, ppm);
+      });
     });
   }
   // sheet extents: the drawing, anything the labels added, margins, legend and title strip
@@ -894,10 +1052,10 @@ export function renderFloor(b, floorId, opts = {}) {
     tones += roomTone(sp, id, sp.parts);
     if (sp.covered === true && sp.outdoor) tones += `<path class="tone" d="${pathOf(sp.parts)}" fill="url(#${id}-cover)"/>`;
     plants += autoPlanting(sp, fl.furniture.filter((it) => it.room === sp.id), ppm < 7 ? 0.6 : 1);
-    hits += hitFor(sp.parts, { name: sp.cat === 'void' ? voidOver(sp) : sp.name, area: sp.area, dims: sp.isRect ? dimsText(sp) : '', note: [sp.note, sp.host ? `Host: ${sp.host}` : '', sp.open ? 'Open-air circulation' : '', sp._occ ? `Counted for ${sp._occ} people` : ''].filter(Boolean).join('. '), kind: sp.type });
+    hits += hitFor(sp.parts, { name: sp.cat === 'void' ? voidOver(sp) : sp.name, area: sp.area, dims: sp.isRect ? dimsText(sp) : '', note: [sp.note, sp.host ? `Host: ${sp.host}` : '', sp.open ? 'Open-air circulation' : '', sp.cat === 'commons' && sp.access === 'open' ? 'An open room: neighbours welcome' : sp.cat === 'commons' && sp.access === 'residents' ? 'A residents’ room' : '', sp._occ ? `Counted for ${sp._occ} people` : ''].filter(Boolean).join('. '), kind: sp.type });
   }
   let cores = '';
-  for (const c of fl.cores) { cores += drawCore(c, id); hits += hitFor([c.poly], { name: c.name + (c.cars ? ` (${c.cars} car${c.cars > 1 ? 's' : ''})` : ''), area: c.area, dims: dimsText({ isRect: true, bbox: c.bbox }), kind: c.kind }); }
+  for (const c of fl.cores) { cores += drawCore(c, id); hits += hitFor([c.poly], { name: c.name + (c.cars ? ` (${c.cars} car${c.cars > 1 ? 's' : ''})` : ''), area: c.area, dims: dimsText({ isRect: c.isRect !== false, bbox: c.bbox, poly: c.poly }), kind: c.kind }); }
   const openings = [...fl.windows, ...fl.doors];
   const walls = drawWalls(fl.walls.map((w) => ({ ...w })), openings, TH.cint);
   let op = '';
@@ -905,8 +1063,10 @@ export function renderFloor(b, floorId, opts = {}) {
   for (const d of fl.doors) op += drawDoor(d, null);
   let furn = '';
   if (furnOn) {
-    const show = ppm >= 11 ? fl.furniture : fl.furniture.filter((it) => it.w * it.d > 1.2 || it.lib.plant);
-    furn = `<g class="g-furn">${show.map((it) => drawFurniture({ ...it, m: it.m.map((v) => v * S) })).join('')}</g>`;
+    // at the default zoom a piece is drawn if it is big enough to read on the sheet (5 px), not by its floor area: a row of WCs, a bench
+    // and a basin stay; only what would be a speck is left out
+    const show = ppm >= 11 ? fl.furniture : fl.furniture.filter((it) => it.w * it.d > 1.2 || it.lib.plant || it.label || Math.max(it.w, it.d) * ppm >= 5);
+    furn = `<g class="g-furn">${show.map((it) => drawFurniture({ ...it, m: it.m.map((v) => v * S) })).join('')}</g>${furnitureLabels(show, ppm)}`;
   }
   // units
   let unitsS = '', unitHits = '';
@@ -916,10 +1076,10 @@ export function renderFloor(b, floorId, opts = {}) {
     const L = unitLayers(p.unit, id, ppm, { ...opts, furniture: furnOn && ppm >= 8, unitLabel: p.label + (p.base.nLevels > 1 ? ` (level ${p.part} of ${p.base.nLevels})` : '') });
     unitsS += `<g class="g-unit" data-unit="${esc(p.base.id)}">${L.tones}${opts.daylight ? daylightOverlay(p.unit, 0.4) : ''}${L.furn}${L.walls.open}${L.walls.rails}${L.walls.poche}${L.op}</g>`;
     unitHits += L.hits;
-    if (roomLabels) reqs.push(...roomLabelReqs(p.unit, { notes: ppm >= 22 && opts.notes !== false }));
+    if (roomLabels) reqs.push(...roomLabelReqs(p.unit, { notes: ppm >= 22 && opts.notes !== false, angle: p.tilt || undefined }));
     else {
       const big = p.unit.rooms.filter((r) => !r.outdoor).sort((a, c) => c.area - a.area)[0];
-      reqs.push({ name: p.label + (p.base.nLevels > 1 ? (p.part ? ', upper' : ', entry') : ''), area: p.base.nLevels > 1 ? p.base.partPrivate[p.part] : p.base.privateArea, note: null, polys: [p.outline], bbox: p.unit.bbox, at: centroid(p.outline), blocks: [], scale: 1.1, big });
+      reqs.push({ name: p.label + (p.base.nLevels > 1 ? (p.isEntry ? ', entry' : p.part > p.base.entryLevel ? ', upper' : ', lower') : ''), area: p.base.nLevels > 1 ? p.base.partPrivate[p.part] : p.base.privateArea, note: null, polys: [p.outline], bbox: p.unit.bbox, at: centroid(p.outline), blocks: [], scale: 1.1, big, angle: p.tilt || 0, blockPolys: [] });
     }
   }
   for (const sp of fl.spaces) {
@@ -932,10 +1092,11 @@ export function renderFloor(b, floorId, opts = {}) {
       continue;
     }
     for (const part of sp.parts.length > 1 && sp.cat !== 'circulation' ? [sp.parts.slice().sort((a, c) => polyArea(c) - polyArea(a))[0]] : sp.parts.slice(0, 1)) {
-      reqs.push({ name: sp.label ?? sp.name, area: sp.area, note: ppm >= 9 && opts.notes !== false ? sp.note : null, polys: [part], bbox: bbox(part), blocks: fl.furniture.filter((it) => it.room === sp.id && !it.lib.free && it.w * it.d > 0.6).map((it) => bbox(it.poly)) });
+      const furn = fl.furniture.filter((it) => it.room === sp.id && !it.lib.free && it.w * it.d > 0.6);
+      reqs.push({ name: sp.label ?? sp.name, area: sp.area, note: ppm >= 9 && opts.notes !== false ? sp.note : null, polys: [part], bbox: bbox(part), blocks: furn.map((it) => bbox(it.poly)), angle: labelAngle(part), blockPolys: furn.map((it) => it.poly) });
     }
   }
-  for (const c of fl.cores) if (ppm >= 9) reqs.push({ name: c.name, area: c.area, showArea: false, polys: [c.poly], bbox: c.bbox, blocks: [], scale: 0.85 });
+  for (const c of fl.cores) if (ppm >= 9) reqs.push({ name: c.name, area: c.area, showArea: false, polys: [c.poly], bbox: c.bbox, blocks: [], scale: 0.85, angle: labelAngle(c.poly), blockPolys: [] });
   for (const sp of site) if (sp.label !== false) reqs.push({ name: sp.label || sp.name, area: sp.area, note: ppm >= 9 ? sp.note : null, polys: sp.parts, bbox: sp.bbox, blocks: model.siteFurniture.filter((it) => !it.lib.free).map((it) => bbox(it.poly)) });
   for (const sp of site) hits += hitFor(sp.parts, { name: sp.name, area: sp.area, dims: sp.isRect ? dimsText(sp) : '', note: sp.note, kind: sp.type });
   // structural grid
@@ -994,18 +1155,28 @@ export function renderFloor(b, floorId, opts = {}) {
   for (const q of labels.boxes) { x0 = Math.min(x0, q.x0 - 8 / ppm); x1 = Math.max(x1, q.x1 + 8 / ppm); y0 = Math.min(y0, q.y0 - 8 / ppm); y1 = Math.max(y1, q.y1 + 8 / ppm); }
   if (opts.debug) Object.assign(opts.debug, { boxes: labels.boxes.filter((q) => !q.stop), keys: labels.keys.slice(), ppm });
   const leg = legendRows(labels.keys, ppm, x1 - x0 - 36 / ppm);
-  const vb = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 + leg.h + 62 / ppm };
+  const zones = opts.zones === false ? { svg: '', h: 0, draw: () => '' } : zoneLayer(fl.spaces, ppm);
+  const tiersL = opts.tiers === false ? { svg: '', h: 0, draw: () => '' } : tierLayer(fl.spaces, ppm);
+  // a state the residents voted in carries a small badge by the title
+  const stSpec = opts.state != null ? fl.states.find((q) => q.id === opts.state) : null;
+  const vote = stSpec && stSpec.voted != null ? voteOf(stSpec) : null;
+  const vb = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 + leg.h + zones.h + tiersL.h + 62 / ppm };
   const lv = opts.level != null ? `Level ${opts.level}` : fl.n > 1 ? (fl.every > 1 ? `Levels ${fl.levelList.join(', ')}` : `Levels ${fl.from} to ${fl.to}`) : fl.from === 0 ? 'Ground level' : `Level ${fl.from}`;
   const row = model.schedule.floors.find((f) => f.id === fl.id);
-  const nHomes = fl.units.filter((q) => q.part === 0).length;
-  const sub = `${lv}${fl.variant ? ` · ${fl.variant}` : ''} · ${nHomes ? `${nHomes} front doors · ` : fl.units.length ? 'upper levels of the homes below · ' : ''}${fmtM2(row.plate, 0)} m² plate${row.commons ? ` · ${fmtM2(row.commons, 0)} m² commons` : ''}`;
-  const title = opts.title === false ? '' : titleBlock(vb, ppm, opts.titleText || fl.name, opts.subText || sub, labels.keys, model.north);
-  const label = `Floor plan: ${fl.name}, ${lv.toLowerCase()}. ${fl.units.length} homes, ${fl.spaces.length} shared spaces.`;
+  const nHomes = fl.units.filter((q) => q.isEntry).length;
+  const sub = `${lv}${fl.variant ? ` · ${fl.variant}` : ''}${vote && vote.ok ? ` · voted in ${vote.year}` : ''} · ${nHomes ? `${nHomes} front doors · ` : fl.units.length ? 'upper levels of the homes below · ' : ''}${fmtM2(row.plate, 0)} m² plate${row.commons ? ` · ${fmtM2(row.commons, 0)} m² commons` : ''}`;
+  let title = opts.title === false ? '' : titleBlock(vb, ppm, opts.titleText || fl.name, opts.subText || sub, labels.keys, model.north);
+  if (vote && vote.ok && opts.title !== false) {
+    // the badge sits above the title, at the left of the title strip
+    const fsV = 8.5 / ppm, txt = vote.text, wV = textW(txt, fsV) + 16 / ppm, hV = 15 / ppm, bx = vb.x + 18 / ppm, by = vb.y + vb.h - 16 / ppm - 14 / ppm - 17 / ppm - hV;
+    title += `<g class="g-vote"><title>${esc(`${txt}: the residents' choice for this floor`)}</title><rect class="vote" x="${u(bx)}" y="${u(by)}" width="${u(wV)}" height="${u(hV)}" rx="${u(hV / 2)}"/><text class="vote-t" x="${u(bx + 8 / ppm)}" y="${u(by + hV / 2)}" font-size="${u(fsV)}">${esc(txt)}</text></g>`;
+  }
+  const label = `Floor plan: ${fl.name}, ${lv.toLowerCase()}. ${fl.units.length} homes, ${fl.spaces.length} shared spaces.${vote && vote.ok ? ' ' + vote.text + '.' : ''}`;
   s += svgOpen(id, vb, ppm, opts, label, 'hp-floor') + hatchDefs(id, ppm)
     + `<rect class="sheet" x="${u(vb.x)}" y="${u(vb.y)}" width="${u(vb.w)}" height="${u(vb.h)}"/>`
     + `<g class="g-site">${siteS}</g>${plate}${ghostS}<g class="g-plan">${tones}${cores}${plants}${furn}${walls.open}${walls.rails}${unitsS}${walls.poche}${op}${cols}</g>`
-    + `<g class="g-grid">${grid}</g><g class="g-hits">${hits}${unitHits}</g>${overlay}<g class="g-labels">${labels.svg}${notes}${sidesS}</g>`
-    + leg.draw(x0 + 18 / ppm, y1) + title + `</svg>`;
+    + `<g class="g-grid">${grid}</g>${tiersL.svg}${zones.svg}<g class="g-hits">${hits}${unitHits}</g>${overlay}<g class="g-labels">${labels.svg}${notes}${sidesS}</g>`
+    + leg.draw(x0 + 18 / ppm, y1) + zones.draw(x0 + 18 / ppm, y1 + leg.h) + tiersL.draw(x0 + 18 / ppm, y1 + leg.h + zones.h) + title + `</svg>`;
   return s;
 }
 
@@ -1030,7 +1201,7 @@ function cutFloor(fl, y, axis = 'y') {
   for (const p of fl.units) for (const [x0, x1] of span(p.outline)) {
     out.push({ x0, x1, kind: 'unit', name: p.base.id, cat: 'private', rooms: p.unit.rooms.flatMap((r) => span(r.poly).map(([a, c]) => ({ x0: a, x1: c, outdoor: r.outdoor, type: r.type, void: r.void, stair: r.stair }))) });
   }
-  for (const sp of fl.spaces) for (const part of sp.parts) for (const [x0, x1] of span(part)) out.push({ x0, x1, kind: 'space', name: sp.name, cat: sp.cat, garden: !!sp.T.garden, outdoor: sp.outdoor, open: sp.open });
+  for (const sp of fl.spaces) for (const part of sp.parts) for (const [x0, x1] of span(part)) out.push({ x0, x1, kind: 'space', name: sp.name, cat: sp.cat, garden: !!sp.T.garden, outdoor: sp.outdoor, open: sp.open, type: sp.type, tie: sp.type === 'bridge' || sp.type === 'link' });
   for (const c of fl.cores) for (const [x0, x1] of span(c.poly)) out.push({ x0, x1, kind: c.kind, name: c.name, cat: c.cat });
   return out.sort((a, b) => a.x0 - b.x0);
 }
@@ -1059,6 +1230,8 @@ export function renderSection(b, opts = {}) {
   const Y = (z) => -z; // metres up -> y up the sheet
   let s = '', lv = '';
   const slab = 0.3;
+  // a building with homes on several levels shows which floors carry the access deck and the front doors
+  const anyFlight = model.floors.some((f) => f.units.some((q) => !q.isEntry));
   for (const l of model.levels) {
     const fl = l.floor, yTop = Y(l.z + fl.height), yBot = Y(l.z);
     const cuts = cutFloor(fl, cutY, axis);
@@ -1096,13 +1269,30 @@ export function renderSection(b, opts = {}) {
     let slabs = '';
     for (const c of cuts) if (c.cat !== 'void') slabs += `<rect class="sec-slab" x="${u(c.x0)}" y="${u(yBot - (l.z === 0 ? 0 : 0))}" width="${u(c.x1 - c.x0)}" height="${u(slab)}"/>`;
     if (!fl.roof) for (const c of cuts) if (!c.outdoor && c.cat !== 'void') slabs += `<rect class="sec-slab" x="${u(c.x0)}" y="${u(yTop)}" width="${u(c.x1 - c.x0)}" height="${u(slab)}"/>`;
-    // facade lines
+    // facade lines: one pair for each run of building the cut crosses. Several structures show as several masses; a run that is all
+    // bridge or glazed link between two of them gets no facade of its own (it is drawn as the deck it is)
     if (cuts.length && !fl.roof) {
-      const a = cuts[0].x0, z = Math.max(...cuts.map((c) => c.x1));
-      slabs += `<path class="rail" d="M${u(a)} ${u(yTop)}V${u(yBot)}M${u(z)} ${u(yTop)}V${u(yBot)}"/>`;
+      const runs = [];
+      for (const c of cuts) { if (c.cat === 'void') continue; const last = runs[runs.length - 1]; if (last && c.x0 <= last.x1 + 0.05) { last.x1 = Math.max(last.x1, c.x1); last.tie = last.tie && !!c.tie; } else runs.push({ x0: c.x0, x1: c.x1, tie: !!c.tie }); }
+      for (const r of runs) if (!r.tie) slabs += `<path class="rail" d="M${u(r.x0)} ${u(yTop)}V${u(yBot)}M${u(r.x1)} ${u(yTop)}V${u(yBot)}"/>`;
     }
-    const what = `${fl.name}, level ${l.level}`;
-    lv += `<g class="sec-lv${opts.active === fl.id ? ' is-on' : ''}" data-floor="${esc(fl.id)}" data-level="${l.level}" tabindex="0" role="button" aria-label="${esc(`Show the plan of ${what}`)}"><title>${esc(what)}</title>${inner}${slabs}<rect class="sec-bg" x="${u(bb.x0)}" y="${u(yTop)}" width="${u(bb.w)}" height="${u(fl.height)}" style="stroke:none"/><path class="sec-mark" d="M${u(bb.x0 - 0.5)} ${u((yTop + yBot) / 2)}l${u(-7 / ppm)} ${u(-4 / ppm)}v${u(8 / ppm)}z"/></g>`;
+    // which floors have the access deck (front doors), and which are a private flight above or below one (skip-stop, maisonettes)
+    const entries = fl.units.filter((q) => q.isEntry).length, others = fl.units.filter((q) => !q.isEntry);
+    let mark = '', deckAttr = '';
+    if (anyFlight && fl.units.length) {
+      const mx = bb.x0 - 0.5 - 4 / ppm, my = (yTop + yBot) / 2, r = Math.min(3.2 / ppm, fl.height * 0.3);
+      if (entries) { mark += `<rect class="deck-mark" x="${u(mx - r)}" y="${u(my - r)}" width="${u(2 * r)}" height="${u(2 * r)}"><title>${esc(`Level ${l.level}: access deck with ${entries} front door${entries > 1 ? 's' : ''}`)}</title></rect>`; deckAttr += ' data-deck="1"'; }
+      if (others.length) {
+        // homes whose door is on another level: the arrow points to their deck
+        const up = others.some((q) => q.part < q.base.entryLevel), down = others.some((q) => q.part > q.base.entryLevel);
+        const ax = entries ? mx - 3.4 * r : mx;
+        if (down) mark += `<path class="deck-mark" d="M${u(ax - r)} ${u(my - r * 0.7)}h${u(2 * r)}l${u(-r)} ${u(r * 1.5)}z"><title>${esc(`Level ${l.level}: rooms of homes entered from the deck below, one private flight down`)}</title></path>`;
+        if (up) mark += `<path class="deck-mark" d="M${u(ax - r - (down ? 2.6 * r : 0))} ${u(my + r * 0.7)}h${u(2 * r)}l${u(-r)} ${u(-r * 1.5)}z"><title>${esc(`Level ${l.level}: rooms of homes entered from the deck above, one private flight up`)}</title></path>`;
+        deckAttr += ` data-flight="${down && up ? 'both' : down ? 'down' : 'up'}"`;
+      }
+    }
+    const what = `${fl.name}, level ${l.level}${entries && anyFlight ? ', access deck' : ''}`;
+    lv += `<g class="sec-lv${opts.active === fl.id ? ' is-on' : ''}" data-floor="${esc(fl.id)}" data-level="${l.level}"${deckAttr} tabindex="0" role="button" aria-label="${esc(`Show the plan of ${what}`)}"><title>${esc(what)}</title>${inner}${slabs}<rect class="sec-bg" x="${u(bb.x0)}" y="${u(yTop)}" width="${u(bb.w)}" height="${u(fl.height)}" style="stroke:none"/><path class="sec-mark" d="M${u(bb.x0 - 0.5)} ${u((yTop + yBot) / 2)}l${u(-7 / ppm)} ${u(-4 / ppm)}v${u(8 / ppm)}z"/>${mark}</g>`;
   }
   // ground line, earth, trees and a figure for scale
   const gy = Y(0) + slab;
@@ -1120,7 +1310,7 @@ export function renderSection(b, opts = {}) {
   let text = '';
   const fsL = 8 / ppm;
   const everyN = Math.max(1, Math.ceil((11 / ppm) / 3.3));
-  for (const l of model.levels) if (l.level % everyN === 0) text += `<text class="sub" x="${u(bb.x0 - 0.5 - 13 / ppm)}" y="${u(Y(l.z + l.floor.height / 2) + fsL * 0.35)}" font-size="${u(fsL)}" text-anchor="end">${l.level === 0 ? 'G' : l.level}</text>`;
+  for (const l of model.levels) if (l.level % everyN === 0) text += `<text class="sub" x="${u(bb.x0 - 0.5 - (anyFlight ? 26 : 13) / ppm)}" y="${u(Y(l.z + l.floor.height / 2) + fsL * 0.35)}" font-size="${u(fsL)}" text-anchor="end">${l.level === 0 ? 'G' : l.level}</text>`;
   const right = [];
   let labelTop = Infinity;
   if (opts.labels !== false) {
@@ -1135,7 +1325,7 @@ export function renderSection(b, opts = {}) {
       lastY = cy - hBox / 2;
       const bx = bb.x1 + 7.2, tx = bx + 10 / ppm;
       const row = model.schedule.floors.find((f) => f.id === fl.id);
-      const l1 = fl.name, l2 = `${fl.n > 1 ? `Levels ${fl.from}–${fl.to}${fl.every > 1 ? ', alternate' : ''}` : fl.from === 0 ? 'Ground' : `Level ${fl.from}`}${fl.units.some((q) => q.part === 0) ? ` · ${fl.units.filter((q) => q.part === 0).length * fl.n} homes` : row.commons ? ` · ${fmtM2(row.commons * fl.n, 0)} m² commons` : ''} · ${round(fl.height, 1)} m`;
+      const l1 = fl.name, l2 = `${fl.n > 1 ? `Levels ${fl.from}–${fl.to}${fl.every > 1 ? ', alternate' : ''}` : fl.from === 0 ? 'Ground' : `Level ${fl.from}`}${fl.units.some((q) => q.isEntry) ? ` · ${fl.units.filter((q) => q.isEntry).length * fl.n} homes${anyFlight ? ' · access deck' : ''}` : fl.units.length ? ` · a private flight ${fl.units.some((q) => q.part > q.base.entryLevel) ? 'up from' : 'down from'} the deck` : row.commons ? ` · ${fmtM2(row.commons * fl.n, 0)} m² commons` : ''} · ${round(fl.height, 1)} m`;
       text += `<path class="leader" d="M${u(bx)} ${u(yT + 0.15)}h${u(4 / ppm)}V${u(yB - 0.15)}h${u(-4 / ppm)}M${u(bx + 4 / ppm)} ${u((yT + yB) / 2)}L${u(tx - 2 / ppm)} ${u(cy)}"/>`
         + `<text class="lb-name" x="${u(tx)}" y="${u(cy - lh * 0.15)}" font-size="${u(fs)}">${esc(l1)}</text><text class="sub" x="${u(tx)}" y="${u(cy + lh * 0.85)}" font-size="${u(fs * 0.88)}">${esc(l2)}</text>`;
       right.push(tx + Math.max(textW(l1, fs), textW(l2, fs * 0.88)));
@@ -1145,7 +1335,13 @@ export function renderSection(b, opts = {}) {
   const xr = Math.max(X1 + 5, ...right) + 12 / ppm;
   const vb = { x: bb.x0 - 8 - (leftPx + 30) / ppm, y: Math.min(Y(zTop) - 26 / ppm - 3, labelTop - 8 / ppm), w: 0, h: 0 };
   vb.w = xr - vb.x; vb.h = gy + 1.2 - vb.y + 74 / ppm;
-  const title = opts.title === false ? '' : titleBlock(vb, ppm, opts.titleText || cut.name || 'Section', `${model.levels.length} levels · ${round(zTop, 1)} m to the top · cut at ${axis} = ${round(cutY, 1)} m, looking ${compassOf(axis === 'x' ? [-1, 0] : [0, -1], model.north).name}`, [], null);
+  let title = opts.title === false ? '' : titleBlock(vb, ppm, opts.titleText || cut.name || 'Section', `${model.levels.length} levels · ${round(zTop, 1)} m to the top · cut at ${axis} = ${round(cutY, 1)} m, looking ${compassOf(axis === 'x' ? [-1, 0] : [0, -1], model.north).name}`, [], null);
+  if (anyFlight && opts.title !== false) {
+    // the key to the marks beside the level numbers
+    const fsK = 8.5 / ppm, kx = vb.x + 18 / ppm, ky = vb.y + vb.h - 16 / ppm - 14 / ppm - 20 / ppm, r = 3.2 / ppm;
+    title += `<g class="g-deck-key"><rect class="deck-mark" x="${u(kx)}" y="${u(ky - r)}" width="${u(2 * r)}" height="${u(2 * r)}"/><text class="legend" x="${u(kx + 3.5 * r)}" y="${u(ky + fsK * 0.35)}" font-size="${u(fsK)}">access deck and front doors</text>`
+      + `<path class="deck-mark" d="M${u(kx + 150 / ppm)} ${u(ky - r * 0.7)}h${u(2 * r)}l${u(-r)} ${u(r * 1.5)}z"/><text class="legend" x="${u(kx + 150 / ppm + 3.5 * r)}" y="${u(ky + fsK * 0.35)}" font-size="${u(fsK)}">rooms a private flight from the deck</text></g>`;
+  }
   const label = `Section of ${model.name}: ${model.levels.length} levels. Choose a level to see its plan.`;
   return svgOpen(id, vb, ppm, opts, label, 'hp-section') + hatchDefs(id, ppm) + `<rect class="sheet" x="${u(vb.x)}" y="${u(vb.y)}" width="${u(vb.w)}" height="${u(vb.h)}"/>` + s + lv + text + title + `</svg>`;
 }
@@ -1310,17 +1506,25 @@ export function renderSchedule(b) {
   const sch = model.schedule;
   const cell = (v, strong) => `<td class="num">${strong ? '<strong>' : ''}${v ? fmtM2(v) : '–'}${strong ? '</strong>' : ''}${v ? `<span class="sqft">${fmtSqft(v)}</span>` : ''}</td>`;
   const H = Math.max(1, sch.households), R = Math.max(1, sch.residents);
+  // per-household and per-person columns are blank when there are no households (a civic building)
+  const perH = (v, strong) => cell(sch.households ? v / H : 0, strong), perR = (v, strong) => cell(sch.residents ? v / R : 0, strong);
   const t = sch.total;
   const gardens = t['private-outdoor'] + t['shared-outdoor'] - t.pv;
   const lvText = (f) => (f.n > 1 ? `${f.from}–${f.to}${f.every > 1 ? ' alt.' : ''} <span class="x">×${f.n}</span>` : f.from);
   // ---- the honest total, beside the two budgets (lead's ruling 6)
-  let h = `<table class="sched sched--gross"><caption>Enclosed gross floor area: what the city has to build for each household. Private + commons + lifts, stairs and corridors + plant and structure.</caption><thead><tr><th scope="col"></th><th scope="col" class="num">Building</th><th scope="col" class="num">Per household</th><th scope="col" class="num">Per person</th></tr></thead><tbody>`
-    + `<tr><th scope="row">Private dwellings</th>${cell(t.private)}${cell(t.private / H, 1)}${cell(t.private / R)}</tr>`
-    + `<tr><th scope="row">Shared commons</th>${cell(t.commons)}${cell(t.commons / H, 1)}${cell(t.commons / R)}</tr>`
-    + `<tr><th scope="row">Lifts, stairs and corridors${t.openCirculation ? ` <span class="tag">of which ${fmtM2(t.openCirculation, 0)} m² open circulation</span>` : ''}</th>${cell(t.circulation)}${cell(t.circulation / H)}${cell(t.circulation / R)}</tr>`
-    + `<tr><th scope="row">Plant, risers, stores and structure</th>${cell(t.overhead + t.unassigned)}${cell((t.overhead + t.unassigned) / H)}${cell((t.overhead + t.unassigned) / R)}</tr>`
-    + `</tbody><tfoot><tr><th scope="row">Enclosed gross</th>${cell(t.gia, 1)}${cell(t.gia / H, 1)}${cell(t.gia / R, 1)}</tr>`
-    + `<tr class="rule"><th scope="row">Largest floor plate</th>${cell(sch.plateMax)}<td colspan="2" class="note">Net to gross ${round(sch.netToGross * 100, 1)}%: private and commons as a share of the enclosed gross.${model.civic ? ' A civic building: outside the household budgets.' : ''}</td></tr></tfoot></table>`;
+  let h = `<table class="sched sched--gross"><caption>Gross floor area: what the city has to build for each household. Private + commons + lifts, stairs and corridors + plant and structure${t.openCirculation > 0.5 ? '; roofed open-air galleries and decks are counted in it, and the enclosed figure is given without them' : ''}.</caption><thead><tr><th scope="col"></th><th scope="col" class="num">Building</th><th scope="col" class="num">Per household</th><th scope="col" class="num">Per person</th></tr></thead><tbody>`
+    + `<tr><th scope="row">Private dwellings</th>${cell(t.private)}${perH(t.private, 1)}${perR(t.private)}</tr>`
+    + `<tr><th scope="row">Shared commons</th>${cell(t.commons)}${perH(t.commons, 1)}${perR(t.commons)}</tr>`
+    + (sch.tiered ? `<tr class="sub"><th scope="row">of which residents' rooms <span class="tag">${Math.round((t.commonsResidents / Math.max(1e-9, t.commons)) * 100)}%</span></th>${cell(t.commonsResidents)}${perH(t.commonsResidents)}${perR(t.commonsResidents)}</tr>`
+      + `<tr class="sub"><th scope="row">of which open rooms <span class="tag">${Math.round((t.commonsOpen / Math.max(1e-9, t.commons)) * 100)}%</span></th>${cell(t.commonsOpen)}${perH(t.commonsOpen)}${perR(t.commonsOpen)}</tr>` : '')
+    + `<tr><th scope="row">Lifts, stairs and corridors${t.openCirculation ? ` <span class="tag">of which ${fmtM2(t.openCirculation, 0)} m² open circulation</span>` : ''}</th>${cell(t.circulation)}${perH(t.circulation)}${perR(t.circulation)}</tr>`
+    + `<tr><th scope="row">Plant, risers, stores and structure</th>${cell(t.overhead + t.unassigned)}${perH((t.overhead + t.unassigned))}${perR((t.overhead + t.unassigned))}</tr>`
+    // gia keeps roofed open-air galleries and decks (slab the building has to build), so it is only "enclosed" when there are none
+    + (t.openCirculation > 0.5
+      ? `</tbody><tfoot><tr><th scope="row">Gross floor area, with roofed open-air decks</th>${cell(t.gia, 1)}${perH(t.gia, 1)}${perR(t.gia, 1)}</tr>`
+        + `<tr><th scope="row">Enclosed gross, without the open-air decks</th>${cell(t.enclosed)}${perH(t.enclosed)}${perR(t.enclosed)}</tr>`
+      : `</tbody><tfoot><tr><th scope="row">Enclosed gross</th>${cell(t.gia, 1)}${perH(t.gia, 1)}${perR(t.gia, 1)}</tr>`)
+    + `<tr class="rule"><th scope="row">Largest floor plate</th>${cell(sch.plateMax)}<td colspan="2" class="note">Net to gross ${round(sch.netToGross * 100, 1)}%: private and commons as a share of the gross floor area.${model.civic ? ' A civic building: outside the household budgets.' : ''}</td></tr></tfoot></table>`;
   // ---- by floor type; each row opens to its rooms
   h += `<table class="sched"><caption>Area by floor type (m², with sq ft beneath). Every figure is computed from the drawings.</caption><thead><tr><th scope="col">Floor</th><th scope="col">Levels</th><th scope="col" class="num">Private</th><th scope="col" class="num">Commons</th><th scope="col" class="num">Lifts, stairs, corridors</th><th scope="col" class="num">Plant, structure</th><th scope="col" class="num">Terraces, gardens</th><th scope="col" class="num">Gross internal</th></tr></thead><tbody>`;
   for (const f of sch.floors.slice().sort((p, q) => q.from - p.from)) {
@@ -1328,7 +1532,7 @@ export function renderSchedule(b) {
   }
   if (sch.siteOutdoor) h += `<tr><th scope="row">Site gardens</th><td>ground</td>${cell(0)}${cell(0)}${cell(0)}${cell(0)}${cell(sch.siteOutdoor)}${cell(0)}</tr>`;
   h += `</tbody><tfoot><tr><th scope="row">Building</th><td>${model.levels.length}</td>${cell(t.private, 1)}${cell(t.commons, 1)}${cell(t.circulation, 1)}${cell(t.overhead + t.unassigned, 1)}${cell(gardens, 1)}${cell(t.gia, 1)}</tr>`
-    + `<tr><th scope="row">Per household</th><td>${sch.households}</td>${cell(t.private / H, 1)}${cell(t.commons / H, 1)}${cell(t.circulation / H)}${cell((t.overhead + t.unassigned) / H)}${cell(gardens / H)}${cell(t.gia / H)}</tr>`
+    + `<tr><th scope="row">Per household</th><td>${sch.households}</td>${perH(t.private, 1)}${perH(t.commons, 1)}${perH(t.circulation)}${perH((t.overhead + t.unassigned))}${perH(gardens)}${perH(t.gia)}</tr>`
     + (model.civic ? '' : `<tr class="rule"><th scope="row">The rule</th><td></td>${cell(PRIVATE_TARGET)}${cell(COMMONS_TARGET)}<td colspan="4" class="note">Lifts, stairs, corridors, plant and structure sit outside both budgets. Solar roofs (${fmtM2(t.pv, 0)} m²) are not counted as gardens; roofed open-air access galleries are counted as circulation.</td></tr>`) + `</tfoot></table>`;
   if (sch.units.length) {
     h += `<table class="sched"><caption>Homes</caption><thead><tr><th scope="col">Type</th><th scope="col" class="num">Homes</th><th scope="col" class="num">People each</th><th scope="col" class="num">Private</th><th scope="col" class="num">Against 418.06</th><th scope="col" class="num">Private outdoor</th></tr></thead><tbody>`;
@@ -1348,7 +1552,7 @@ export function renderSchedule(b) {
     const sum = (cat) => rows.filter((r) => r.cat === cat).reduce((a, r) => a + r.area, 0);
     h += `<details class="sched-floor"><summary><span class="nm">${esc(rows[0].floorName)}</span><span class="lv">${f ? (f.n > 1 ? `levels ${f.from}–${f.to}, ×${f.n}` : f.from === 0 ? 'ground' : `level ${f.from}`) : 'ground'}</span><span class="sm">${sum('commons') ? `${fmtM2(sum('commons'), 0)} m² commons · ` : ''}${rows.length} spaces</span></summary>`
       + `<table class="sched"><thead><tr><th scope="col">Space</th><th scope="col">Counts as</th><th scope="col" class="num">Area${f && f.n > 1 ? ', each level' : ''}</th></tr></thead><tbody>`;
-    for (const r of rows.slice().sort((p, q) => CATEGORIES_ORDER.indexOf(p.cat) - CATEGORIES_ORDER.indexOf(q.cat) || q.area - p.area)) h += `<tr><th scope="row">${esc(r.name)}${r.why ? ` <span class="tag" title="${esc(r.why)}">override</span>` : ''}</th><td>${esc(catName(r))}</td>${cell(r.area)}</tr>`;
+    for (const r of rows.slice().sort((p, q) => CATEGORIES_ORDER.indexOf(p.cat) - CATEGORIES_ORDER.indexOf(q.cat) || q.area - p.area)) h += `<tr><th scope="row">${esc(r.name)}${r.why ? ` <span class="tag" title="${esc(r.why)}">override</span>` : ''}</th><td>${esc(catName(r))}${r.access === 'open' ? ', open room' : r.access === 'residents' ? ', residents’ room' : ''}</td>${cell(r.area)}</tr>`;
     h += `</tbody></table></details>`;
   }
   h += `</div>`;
@@ -1361,4 +1565,4 @@ export function renderSchedule(b) {
 }
 const CATEGORIES_ORDER = ['commons', 'shared-outdoor', 'private', 'private-outdoor', 'circulation', 'overhead', 'void'];
 
-export { resolveBuilding, mkRect as _rect, polysOverlap as _polysOverlap, unitWindows as _unitWindows };
+export { resolveBuilding, mkRect as _rect, polysOverlap as _polysOverlap, unitWindows as _unitWindows, drawWalls as _drawWalls, dimsText as _dimsText, labelAngle as _labelAngle };

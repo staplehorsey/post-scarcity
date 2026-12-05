@@ -202,3 +202,70 @@ html { scroll-padding-top: 76px; }
   .sched-floor > summary .sm { grid-column: 1 / -1; }
   .life__strip { grid-auto-columns: 82vw; }
 }
+
+/* ---- does the space fit the people? (programme.js) */
+.prog { border: 1px solid var(--rule); border-radius: 12px; padding: 0 16px; background: color-mix(in srgb, var(--paper) 60%, transparent); }
+.prog > summary { cursor: pointer; padding: 14px 0; display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: baseline; list-style-position: outside; }
+.prog__q { font: 600 17px/1.3 var(--font-display, var(--font-ui)); }
+.prog__a { color: var(--ink-2); font-size: 14px; }
+.prog[open] { padding-bottom: 16px; }
+.prog__sum { max-width: var(--measure); margin: 0 0 14px; font-size: 14.5px; }
+.prog__table td small { color: var(--ink-2); }
+.prog__bars { display: grid; gap: 2px; width: 120px; min-width: 90px; }
+.prog__bars i { display: block; height: 5px; border-radius: 2px; }
+.prog__bars .d { background: var(--ink); }
+.prog__bars .s { background: color-mix(in srgb, var(--accent) 55%, var(--paper)); }
+.prog__v { font-weight: 600; font-size: 13px; }
+.prog__v.ok { color: var(--ink-2); font-weight: 500; }
+.prog__v.warn { color: var(--accent); }
+.prog__v.bad { color: var(--accent); text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; }
+
+/* ---- the two kinds of shared space (tiers.js) */
+.tiers { margin: 6px 0 4px; }
+.tiers__h { font: 600 16px/1.3 var(--font-display, var(--font-ui)); margin: 14px 0 6px; }
+.tiers__split { display: flex; height: 14px; border-radius: 3px; overflow: hidden; max-width: 640px; margin: 10px 0 10px; background: var(--paper-3); }
+.tiers__split i { display: block; height: 100%; }
+.tier-residents { background: color-mix(in srgb, var(--water) 62%, var(--paper)); }
+.tier-open { background: color-mix(in srgb, var(--accent) 62%, var(--paper)); }
+.tier-undeclared { background: repeating-linear-gradient(45deg, var(--paper-3) 0 4px, var(--ink-3) 4px 5px); }
+/* phase H6: neighbourhood venues from the city model (a deeper tone of the open colour) and the long tail (gold, the colour of plenty) */
+.tier-demand { background: color-mix(in srgb, var(--accent) 80%, var(--ink)); }
+.tier-abundance { background: color-mix(in srgb, #d6a23a 70%, var(--paper)); }
+.tiers__h4 { display: flex; align-items: center; gap: 8px; font: 600 14.5px/1.3 var(--font-ui); margin: 18px 0 6px; }
+.tiers__honest { max-width: var(--measure); margin: 0 0 10px; font-size: 14px; color: var(--ink-2); }
+/* the long tail: one line per venue, what it holds first */
+.tail { list-style: none; margin: 0 0 14px; padding: 0; display: grid; gap: 0; max-width: 980px; }
+.tail__v { display: grid; grid-template-columns: minmax(96px, 9em) minmax(150px, 1.4fr) minmax(110px, .9fr) minmax(108px, auto) minmax(180px, 2fr); gap: 4px 14px; align-items: baseline; padding: 7px 0; border-top: 1px solid var(--rule, var(--paper-3)); }
+.tail__v:last-child { border-bottom: 1px solid var(--rule, var(--paper-3)); }
+.tail__holds { font: 600 16px/1.25 var(--font-display, var(--font-ui)); font-variant-numeric: tabular-nums; }
+.tail__name { font-weight: 500; }
+.tail__name small, .tail__fam, .tail__src { color: var(--ink-2); font-size: 12.5px; }
+.tail__name small { display: block; }
+.tail__area { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tail__area small { display: block; color: var(--ink-2); font-size: 12px; }
+.tail__area small.bad { color: var(--accent); font-weight: 600; }
+.tail__src a { color: inherit; }
+@media (max-width: 720px) { .tail__v { grid-template-columns: 7em 1fr; } .tail__fam, .tail__src { grid-column: 2; } .tail__area { grid-column: 2; } }
+.tiers__facts { display: flex; flex-wrap: wrap; gap: 6px 34px; margin: 0 0 8px; }
+.tiers__facts dt { font-size: 12.5px; color: var(--ink-2); display: flex; align-items: center; gap: 7px; }
+.tiers__facts dd { margin: 1px 0 0; font: 600 19px/1.25 var(--font-display, var(--font-ui)); font-variant-numeric: tabular-nums; }
+.tiers__facts dd small { display: block; font: 400 12.5px/1.35 var(--font-ui); color: var(--ink-2); }
+.tiers .sw { display: inline-block; width: 12px; height: 12px; border-radius: 2px; }
+.tiers__line { max-width: var(--measure); margin: 4px 0 14px; font-size: 14.5px; font-weight: 500; }
+.tiers__what { display: block; font-weight: 400; color: var(--ink-2); font-size: 12px; }
+.tiers__table caption { max-width: 78ch; }
+.prog__bars .d.tier-residents { background: color-mix(in srgb, var(--water) 75%, var(--ink)); }
+/* how full an open room is: the track ends at crush capacity, the tick is comfortable capacity */
+.util { position: relative; display: block; width: 132px; min-width: 100px; height: 12px; border-radius: 2px; background: var(--paper-3); overflow: hidden; }
+.util i { position: absolute; top: 0; bottom: 0; left: 0; display: block; }
+.util__peak { background: color-mix(in srgb, var(--accent) 38%, var(--paper)); }
+.util__peak.bad { background: color-mix(in srgb, var(--accent) 62%, var(--paper)); }
+.util__avg { background: color-mix(in srgb, var(--accent) 88%, var(--ink)); }
+.util__tick { left: auto; width: 2px; margin-left: -1px; background: var(--ink); }
+.util__n { display: block; margin-top: 2px; color: var(--ink-2); font-size: 12px; font-variant-numeric: tabular-nums; }
+/* a state the residents voted in */
+.vote-badge { display: inline-block; font-size: 11px; font-weight: 600; letter-spacing: .02em; color: var(--paper); background: var(--water); border-radius: 999px; padding: 1px 8px; margin-left: 4px; vertical-align: 1px; white-space: nowrap; }
+.pick-label--vote small { text-transform: none; letter-spacing: 0; font-weight: 400; color: var(--ink-2); margin-left: 6px; }
+.vote-line { font-size: 14px; margin: 0 0 10px; }
+.vote-line small { color: var(--ink-2); }
+.sched tr.sub th { padding-left: 22px; font-weight: 400; color: var(--ink-2); }

@@ -169,7 +169,9 @@ test('the schedule is computed and adds up', () => {
   near(t.private + t.commons + t.circulation + t.overhead + t.unassigned, t.gia, 1e-6);
   for (const fl of s.floors) if (fl.id !== 'roof') near(fl.private + fl.commons + fl.circulation + fl.overhead + fl.unassigned + fl['private-outdoor'] + fl['shared-outdoor'] + fl.void, fl.plate, 1e-6);
   near(s.perHousehold.commons, t.commons / 16);
-  near(m.floors.find((x) => x.id === 'home').plateArea, 67.2 * 43.2 - 2 * 19.2 * 9.6);
+  // the H, plus the wedge of landing left where the south-east wing is turned 16 degrees about its corner (two triangles)
+  const sin16 = Math.sin((16 * Math.PI) / 180), cos16 = Math.cos((16 * Math.PI) / 180);
+  near(m.floors.find((x) => x.id === 'home').plateArea, 67.2 * 43.2 - 2 * 19.2 * 9.6 + 0.5 * 16.8 * 16.8 * sin16 + 0.5 * (16.8 * sin16) * (16.8 - 16.8 * cos16), 1e-6);
   assert.equal(m.levels.length, 6);
   near(m.levels[1].z, 4.8);
   const html = renderSchedule(sample);
@@ -328,8 +330,11 @@ function checkSvg(svg, what) {
   const vb = parseVb(svg);
   assert.ok(vb.every(Number.isFinite) && vb[2] > 0 && vb[3] > 0, `${what}: finite viewBox`);
   // every piece of text sits inside the sheet
-  for (const m of svg.matchAll(/<text[^>]* x="(-?[\d.]+)" y="(-?[\d.]+)"/g)) {
-    const x = Number(m[1]), y = Number(m[2]);
+  // (a label set along a room that stands at an angle carries transform="rotate(a)": its x and y are turned about the origin)
+  for (const m of svg.matchAll(/<text[^>]* x="(-?[\d.]+)" y="(-?[\d.]+)"([^>]*)>/g)) {
+    let x = Number(m[1]), y = Number(m[2]);
+    const tr = /transform="rotate\((-?[\d.]+)\)"/.exec(m[3]);
+    if (tr) { const a = (Number(tr[1]) * Math.PI) / 180, c = Math.cos(a), sn = Math.sin(a); [x, y] = [x * c - y * sn, x * sn + y * c]; }
     assert.ok(x >= vb[0] && x <= vb[0] + vb[2] && y >= vb[1] && y <= vb[1] + vb[3], `${what}: text at ${x},${y} is inside the viewBox ${vb}`);
   }
   return vb;
@@ -471,7 +476,7 @@ test('accounting: enclosed gross per household and per person, plate and net to 
   near(s.perHousehold.gia, s.total.gia / 16);
   near(s.perPerson.gia, s.total.gia / 40);
   near(s.perHousehold.gia, s.perHousehold.private + s.perHousehold.commons + s.perHousehold.circulation + s.perHousehold.overhead, 1e-6);
-  near(s.plateMax, 67.2 * 43.2 - 2 * 19.2 * 9.6);
+  { const sn = Math.sin((16 * Math.PI) / 180), cs = Math.cos((16 * Math.PI) / 180); near(s.plateMax, 67.2 * 43.2 - 2 * 19.2 * 9.6 + 0.5 * 16.8 * 16.8 * sn + 0.5 * (16.8 * sn) * (16.8 - 16.8 * cs), 1e-6); }
   assert.ok(s.total.pv > 800 && s.perHousehold.outdoor < s.perHousehold.privateOutdoor + s.perHousehold.sharedOutdoor, 'solar roofs are not gardens');
   const html = renderSchedule(sample);
   assert.match(html, /Enclosed gross/); assert.match(html, /Per person/); assert.match(html, /Net to gross/); assert.match(html, /Largest floor plate/);
@@ -569,7 +574,7 @@ test('occupancy: area over a load factor, or what is declared', () => {
   assert.equal(occupancyOf({ cat: 'commons', area: 140, load: 1.4, occupancy: 30 }), 30);
   assert.equal(occupancyOf({ cat: 'circulation', area: 140, load: 1.4 }), 0);
   assert.equal(TYPES.restaurant.load, 1.4); assert.equal(TYPES.theatre.load, 0.65); assert.equal(TYPES.gym.load, 4.6);
-  assert.equal(okB0.metrics.occupancy.ground, 296);
+  assert.equal(okB0.metrics.occupancy.ground, 322);
 });
 failsBuilding('shared rooms with no toilets', 'toilets', 'errors', (b) => { const g = flr(b, 'ground'); g.furniture = flat(g.furniture).filter((it) => !it.kind.startsWith('wc')); });
 failsBuilding('toilets with no accessible WC', 'toilets', 'errors', (b) => { const g = flr(b, 'ground'); g.furniture = flat(g.furniture).filter((it) => it.kind !== 'wc.accessible'); });
@@ -831,7 +836,7 @@ test('renderer: several section cuts, along either axis', () => {
   checkSvg(a, 'section north'); checkSvg(w, 'section waist');
   assert.match(a, /Section through the north wing/); assert.match(w, /Section through the landings/); assert.match(w, /looking west/);
   assert.notEqual(a.length, w.length);
-  assert.equal(resolveBuilding(sample).sections.length, 2);
+  assert.equal(resolveBuilding(sample).sections.length, 3);
 });
 test('renderer: every route of a building and of a unit can be drawn; a unit route may cross levels', () => {
   for (const r of sample.routes) for (const fl of sample.floors) checkSvg(renderFloor(sample, fl.id, { width: 900, route: r.id }), `route ${r.id} on ${fl.id}`);

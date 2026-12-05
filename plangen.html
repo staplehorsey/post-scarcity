@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Look inside any building: Post Scarcity Sim</title>
+  <meta name="description" content="A feasibility prototype: floor plans generated for arbitrary building footprints, with homes, rooms and furniture, a cutaway and a walk-through.">
+  <meta name="theme-color" content="#f6f1e7">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23f6f1e7'/%3E%3Cpath d='M6 26V12l10-6 10 6v14h-7v-8h-6v8z' fill='none' stroke='%232b2a28' stroke-width='2.4' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400..700;1,9..144,400..600&family=Inter+Tight:wght@400;500;600;700&display=swap">
+  <style>
+    :root { --rule: rgba(43, 42, 40, .16); --good: #4f7f4b; --awk: #b07a1f; --bad: #b3412c; }
+    * { box-sizing: border-box; }
+    html { background: var(--paper, #f6f1e7); color: var(--ink, #2b2a28); font: 15px/1.5 var(--font-ui, "Inter Tight", system-ui, sans-serif); -webkit-text-size-adjust: 100%; }
+    body { margin: 0; }
+    a { color: inherit; }
+    .top { display: flex; gap: 18px; align-items: center; padding: 14px clamp(14px, 3vw, 36px); border-bottom: 1px solid var(--rule); font-size: 14px; }
+    .top a { text-decoration: none; opacity: .8; }
+    .top a:hover, .top a:focus-visible { opacity: 1; text-decoration: underline; }
+    main { padding: 0 clamp(14px, 3vw, 36px) 60px; max-width: 1720px; margin: 0 auto; }
+    .intro { padding: 30px 0 16px; max-width: 78ch; }
+    .eyebrow { font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: var(--accent, #bf5b3a); margin: 0 0 6px; font-weight: 600; }
+    h1 { font: 600 clamp(28px, 3.6vw, 44px)/1.08 var(--font-display, Fraunces, Georgia, serif); margin: 0 0 12px; letter-spacing: -.01em; }
+    .lede { margin: 0; font-size: 17px; color: var(--ink-2, #6a665f); }
+    .bar { display: flex; flex-wrap: wrap; gap: 12px 18px; align-items: end; padding: 14px 16px; border: 1px solid var(--rule); border-radius: 10px; background: var(--paper-2, #ece5d6); position: sticky; top: 8px; z-index: 5; }
+    .bar label { display: grid; gap: 3px; font-size: 12px; color: var(--ink-2, #6a665f); font-weight: 600; letter-spacing: .02em; }
+    .bar select, .bar input[type="number"] { font: inherit; font-size: 14px; padding: 7px 9px; border: 1px solid var(--rule); border-radius: 7px; background: var(--paper, #f6f1e7); color: inherit; min-height: 36px; }
+    .bar input[type="number"] { width: 88px; }
+    .bar input[type="range"] { width: 130px; accent-color: var(--accent, #bf5b3a); }
+    .bar output { font-variant-numeric: tabular-nums; font-weight: 500; color: var(--ink, #2b2a28); }
+    .btn { font: inherit; font-size: 14px; font-weight: 600; padding: 8px 14px; min-height: 36px; border-radius: 7px; border: 1px solid var(--ink, #2b2a28); background: var(--ink, #2b2a28); color: var(--paper, #f6f1e7); cursor: pointer; }
+    .btn--quiet { background: transparent; color: inherit; border-color: var(--rule); font-weight: 500; }
+    .btn[aria-pressed="true"] { background: var(--accent, #bf5b3a); border-color: var(--accent, #bf5b3a); color: #fff; }
+    .btn:focus-visible, select:focus-visible, input:focus-visible, canvas:focus-visible, .chip:focus-visible { outline: 2px solid var(--accent, #bf5b3a); outline-offset: 2px; }
+    .check { display: flex !important; grid-auto-flow: column; align-items: center; gap: 7px !important; font-size: 13px !important; min-height: 36px; }
+    .score { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 14px 0 6px; }
+    .stat { border: 1px solid var(--rule); border-radius: 10px; padding: 10px 12px; background: var(--paper, #f6f1e7); }
+    .stat b { display: block; font: 600 24px/1.1 var(--font-display, Fraunces, Georgia, serif); font-variant-numeric: tabular-nums; }
+    .stat span { font-size: 12px; color: var(--ink-2, #6a665f); }
+    .stat.is-good b { color: var(--good); } .stat.is-bad b { color: var(--bad); } .stat.is-awk b { color: var(--awk); }
+    .method { font-size: 13px; color: var(--ink-2, #6a665f); margin: 4px 0 14px; }
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }
+    .chip { font: inherit; font-size: 13px; padding: 5px 10px; border-radius: 999px; border: 1px solid var(--rule); background: var(--paper, #f6f1e7); color: inherit; cursor: pointer; display: inline-flex; gap: 6px; align-items: center; }
+    .chip i { width: 9px; height: 9px; border-radius: 50%; background: var(--ink-3, #a8a297); display: inline-block; }
+    .chip.good i { background: var(--good); } .chip.awkward i { background: var(--awk); } .chip.broken i { background: var(--bad); }
+    .chip[aria-pressed="true"] { border-color: var(--ink, #2b2a28); box-shadow: inset 0 0 0 1px var(--ink, #2b2a28); }
+    .grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 16px; margin-bottom: 16px; }
+    @media (max-width: 1050px) { .grid { grid-template-columns: 1fr; } .bar { position: static; } }
+    .card { margin: 0; border: 1px solid var(--rule); border-radius: 10px; background: var(--paper, #f6f1e7); overflow: hidden; display: flex; flex-direction: column; min-width: 0; }
+    .card > figcaption { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; padding: 10px 12px; border-bottom: 1px solid var(--rule); }
+    .card h2 { font: 600 18px/1.2 var(--font-display, Fraunces, Georgia, serif); margin: 0; }
+    .card .tools { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .card .tools .btn { padding: 5px 10px; min-height: 30px; font-size: 13px; }
+    .stage { padding: 8px; overflow: auto; min-height: 320px; }
+    .stage svg { display: block; width: 100%; height: auto; }
+    #floor .g-unit { cursor: pointer; }
+    #walk { height: 520px; padding: 0; background: #dfe9ee; position: relative; }
+    #walk canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+    .hint { font-size: 12.5px; color: var(--ink-2, #6a665f); padding: 8px 12px; border-top: 1px solid var(--rule); margin: 0; }
+    .issues { font-size: 13px; margin: 0 0 16px; }
+    .issues summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
+    .issues li { margin: 2px 0; } .issues code { font-size: 12px; background: var(--paper-2, #ece5d6); padding: 1px 5px; border-radius: 4px; }
+    .why { font-size: 13px; color: var(--ink-2, #6a665f); padding: 8px 12px; border-top: 1px solid var(--rule); margin: 0; min-height: 2.6em; }
+    .editor { border: 1px solid var(--rule); border-radius: 10px; padding: 12px; margin: 14px 0; background: var(--paper, #f6f1e7); display: grid; grid-template-columns: minmax(280px, 520px) 1fr; gap: 16px; }
+    .editor[hidden] { display: none; }
+    #pad { width: 100%; height: auto; border: 1px solid var(--rule); border-radius: 8px; background: var(--paper-2, #ece5d6); touch-action: none; cursor: crosshair; }
+    #pad .pt { fill: var(--paper, #f6f1e7); stroke: var(--accent, #bf5b3a); stroke-width: 2; cursor: grab; }
+    #pad .shape { fill: rgba(191, 91, 58, .12); stroke: var(--ink, #2b2a28); stroke-width: 1.5; }
+    .grid--explore { grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); }
+    @media (max-width: 1050px) { .grid--explore { grid-template-columns: 1fr; } }
+    .explore { display: grid; grid-template-columns: 118px minmax(0, 1fr); min-height: 420px; }
+    .rail { list-style: none; margin: 0; padding: 8px 0 8px 8px; display: flex; flex-direction: column; gap: 2px; max-height: 760px; overflow: auto; }
+    .rail button { font: inherit; font-size: 11.5px; line-height: 1.15; width: 100%; text-align: left; padding: 3px 6px; min-height: 20px; border: 1px solid var(--rule); border-left-width: 5px; border-radius: 4px; background: var(--paper, #f6f1e7); color: inherit; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .rail button[data-kind="home"] { border-left-color: #cdbf9f; } .rail button[data-kind="club"] { border-left-color: #c98b63; } .rail button[data-kind="ground"] { border-left-color: #bf5b3a; } .rail button[data-kind="roof"] { border-left-color: #7fa878; }
+    .rail button[aria-current="true"] { background: var(--ink, #2b2a28); color: var(--paper, #f6f1e7); border-color: var(--ink, #2b2a28); }
+    .rail.is-tall button { min-height: 13px; padding: 0 6px; font-size: 10px; }
+    #lvScrub { width: 150px; accent-color: var(--accent, #bf5b3a); }
+    .busy { opacity: .45; transition: opacity .15s; }
+    .fail { padding: 18px; border: 1px solid var(--bad); border-radius: 10px; color: var(--bad); margin: 14px 0; }
+    .foot { padding: 20px clamp(14px, 3vw, 36px) 40px; font-size: 13px; color: var(--ink-2, #6a665f); border-top: 1px solid var(--rule); }
+    @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+  </style>
+  <script type="module" src="src/plangen/app.js"></script>
+</head>
+<body data-status="loading">
+  <header class="top">
+    <a href="index.html"><span aria-hidden="true">&larr;</span> Post Scarcity Sim</a>
+    <a href="homes.html">Reference homes</a>
+  </header>
+  <main id="main">
+    <section class="intro" aria-labelledby="pageTitle">
+      <p class="eyebrow">Post Scarcity Sim &middot; building explorer (prototype)</p>
+      <h1 id="pageTitle">Look inside any building</h1>
+      <p class="lede">The city draws thousands of building outlines. Give this page an outline, a number of floors, who lives there and a seed, and it plans the whole building: the ground floor with its entrances and the open rooms the neighbourhood uses, the residents' club floor, every floor of homes with its cores and corridors, and the roof. Each home is one of a library of designed layouts (a great room with a quiet wing, a courtyard home, a loft, a home that wraps a corner) fitted to its plot. Step through the floors, click a home to see it furnished, and jump in. Every plan is checked by the validator the hand-designed reference homes pass.</p>
+    </section>
+
+    <form class="bar" id="bar" aria-label="What to generate">
+      <label>Footprint <select id="shape"></select></label>
+      <label>Size <span><input id="size" type="range" min="80" max="130" value="100"> <output id="sizeOut">100%</output></span></label>
+      <label>Floors <span><input id="storeys" type="range" min="4" max="40" value="9"> <output id="storeysOut">9</output></span></label>
+      <label>Households <select id="mix"></select></label>
+      <label>Seed <input id="seed" type="number" min="1" max="999999" value="7"></label>
+      <button class="btn" type="button" id="reroll">Reroll</button>
+      <label class="check"><input id="repair" type="checkbox" checked> Repair with the validator</label>
+      <label class="check"><input id="designed" type="checkbox" checked> Designed homes <small>(off: the earlier strip planner)</small></label>
+      <button class="btn btn--quiet" type="button" id="drawBtn" aria-expanded="false" aria-controls="editor">Draw an outline</button>
+    </form>
+
+    <section class="editor" id="editor" hidden aria-label="Outline editor">
+      <svg id="pad" viewBox="0 0 520 380" role="application" aria-label="Outline editor. Drag a corner to move it. Click an edge to add a corner. Double-click a corner to remove it."></svg>
+      <div>
+        <p style="margin:0 0 8px"><strong>Draw the floor plate.</strong> Drag a corner; click an edge to add one; double-click a corner to remove it. One square of the grid is 10 m.</p>
+        <p style="margin:0 0 12px;color:var(--ink-2)">Plates that plan well are 24 to 33 m across wherever homes face both ways (or 15 to 19 m with a gallery on one side), with corners at least 30 m apart.</p>
+        <button class="btn" type="button" id="useOutline">Plan this outline</button>
+        <button class="btn btn--quiet" type="button" id="resetOutline">Start from the chosen shape</button>
+      </div>
+    </section>
+
+    <div id="fail" class="fail" hidden role="alert"></div>
+    <section class="score" id="score" aria-live="polite"></section>
+    <p class="method" id="method"></p>
+    <details class="issues" id="issues"><summary>What the validator says</summary><div id="issueList"></div></details>
+
+    <div class="grid grid--explore">
+      <figure class="card" aria-labelledby="hCut">
+        <figcaption><h2 id="hCut">The building</h2><div class="tools"><button class="btn btn--quiet" type="button" id="lvDown" aria-label="Go down one floor">Floor &darr;</button><input id="lvScrub" type="range" min="0" max="9" value="5" aria-label="Floor to lift out of the stack"><button class="btn btn--quiet" type="button" id="lvUp" aria-label="Go up one floor">Floor &uarr;</button><button class="btn btn--quiet" type="button" id="turn">Turn</button></div></figcaption>
+        <div class="explore">
+          <ol class="rail" id="rail" aria-label="Floors, roof at the top"></ol>
+          <div class="stage" id="cutaway"></div>
+        </div>
+        <p class="hint"><output id="lvOut"></output> Scrub or click a floor in the stack: it lifts out with its rooms, walls cut at 1.2 m and furniture. Click a home to open it.</p>
+      </figure>
+      <figure class="card" aria-labelledby="hFloor">
+        <figcaption><h2 id="hFloor">Floor plan</h2><div class="tools" id="floorPick" role="group" aria-label="Kind of floor"></div></figcaption>
+        <div class="stage" id="floor"></div>
+        <p class="hint" id="tierNote">Drawn by the reference homes renderer. Click a home to open it.</p>
+      </figure>
+    </div>
+
+    <div class="chips" id="homePick" role="group" aria-label="Homes on the typical floor"></div>
+    <div class="grid">
+      <figure class="card" aria-labelledby="hUnit">
+        <figcaption><h2 id="hUnit">Home</h2></figcaption>
+        <div class="stage" id="unit"></div>
+        <p class="why" id="why"></p>
+      </figure>
+      <figure class="card" aria-labelledby="hWalk">
+        <figcaption><h2 id="hWalk">Jump in</h2><div class="tools" role="group" aria-label="View"><button class="btn btn--quiet" type="button" id="modeDoll" aria-pressed="true">Dollhouse</button><button class="btn btn--quiet" type="button" id="modeWalk" aria-pressed="false">Walk</button></div></figcaption>
+        <div class="stage" id="walk"></div>
+        <p class="hint" id="walkHint">Dollhouse: drag to turn, wheel to zoom. Walk: click the view, then W A S D or the arrow keys; drag to look round.</p>
+      </figure>
+    </div>
+  </main>
+  <footer class="foot">
+    <p>Post Scarcity Sim. Plans are made in the browser by <code>src/plangen/</code> and checked by <code>src/homes/validate.js</code>. Method, measured quality and limits: <code>docs/research/plangen.md</code>.</p>
+  </footer>
+</body>
+</html>

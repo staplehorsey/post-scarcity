@@ -1220,6 +1220,26 @@ export class CityView {
     return L.latLng(ll.lat, ll.lon);
   }
 
+  // The building's outline as the close-up draws it, for "Look inside" (src/plangen/city.js reads it):
+  // { id, seed, form, hu, hv (half sizes, m), angle (radians), wing: { hu, hv } | null, floors }.
+  buildingRecord(t, o) {
+    const hasWing = o + TREC < t.length && t[o + TREC + 14] === -1;
+    return {
+      id: `${t[o + 12]}.${t[o + 13]}.${t[o + 14]}`, seed: t[o + 9] >>> 0, form: t[o + 6], hu: t[o + 3], hv: t[o + 4], angle: t[o + 2],
+      wing: hasWing ? { hu: t[o + TREC + 3], hv: t[o + TREC + 4] } : null, floors: t[o + 5],
+    };
+  }
+
+  // A building by its stable id "blockX.blockY.slot" (what the card shows and a link carries): { t, o } or null.
+  buildingById(id) {
+    const [bx, by, slot] = String(id).split('.').map(Number);
+    if (![bx, by, slot].every(Number.isFinite) || slot < 0) return null;
+    this.blockSetup();
+    const t = this.getChunk(Math.floor(bx / this.CHB), Math.floor(by / this.CHB)).t;
+    for (let o = 0; o < t.length; o += TREC) if (t[o + 12] === bx && t[o + 13] === by && t[o + 14] === slot) return { t, o };
+    return null;
+  }
+
   // Every building that stands in the cells x0..x1, y0..y1 (inclusive): [{t, o}], wings left out.
   buildingsInCells(x0, y0, x1, y1) {
     this.blockSetup();

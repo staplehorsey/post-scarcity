@@ -121,12 +121,17 @@ export function unitTravel(u) {
   for (const r of u.rooms) if (prot.has(r.id) || [...doorTo.get(r.id)].some((x) => prot.has(x))) served.add(find(r.id));
   if (prot.size) for (const r of u.rooms) if (r.habitable && !r.outdoor && !r.void && !served.has(find(r.id))) protectedMiss.push(r.id);
   // upper levels of a multi-level home: a protected stair or their own exit (Approved Document B 3.21)
+  // The same holds for every level away from the front door, above it or below (a home entered from an access deck with rooms a flight
+  // down): the stair must be protected all the way from that level to the entry level, or the level has a way out of its own.
   const upper = [];
-  for (let k = 1; k < u.nLevels; k++) {
+  const entryLv = u.entryLevel ?? 0;
+  for (let k = 0; k < u.nLevels; k++) {
+    if (k === entryLv) continue;
     const part = u.parts[k];
     const ownExit = part.doors.some((d) => d.b === 'out' && (d.entry || d.escape));
-    const protStair = part.rooms.some((r) => r.stair && r.protected) && u.parts[k - 1].rooms.some((r) => r.stair && r.protected);
-    upper.push({ lv: k, ok: ownExit || protStair, ownExit, protStair });
+    let protStair = true;
+    for (let j = Math.min(k, entryLv); j <= Math.max(k, entryLv); j++) if (!u.parts[j].rooms.some((r) => r.stair && r.protected)) protStair = false;
+    upper.push({ lv: k, ok: ownExit || protStair, ownExit, protStair, below: k < entryLv, flights: Math.abs(k - entryLv) });
   }
   // a protected hall is closed off by doors: an opening or an open side to an unprotected room undoes it
   const protectedOpen = [];
@@ -189,15 +194,23 @@ export function walkLevel(part, { clear = 0.75, step = 0.1, seeds = [] } = {}) {
   }
   // door threads: a person passes a door of sufficient width whatever the jambs do to the grid
   const inFurniture = (pt) => solid.some((it) => pointInPoly(pt, it.poly, { strict: true }));
+  const before = state.slice();
   for (const d of part.doors) {
     if (d.kind === 'open') continue;
     const n = [-d.dir[1], d.dir[0]];
-    for (let t = -(r + 0.3); t <= r + 0.3 + 1e-9; t += step / 2) {
-      const pt = [d.c[0] + n[0] * t, d.c[1] + n[1] * t];
-      const i = Math.floor((pt[0] - b.x0) / step), j = Math.floor((pt[1] - b.y0) / step);
-      if (i < 0 || j < 0 || i >= nx || j >= ny) continue;
-      const k = j * nx + i;
-      if (state[k] === 2 && !inFurniture(pt)) state[k] = 1;
+    // each way from the door: the thread runs at least past the jambs (r + 0.3) and then on, up to 1.5 m, until it meets floor that was
+    // free before any thread was cut. A fixture standing beside the door (a basin 0.3 m from the jamb) no longer leaves the thread as an
+    // island cut off by that fixture's clearance. It never passes through furniture.
+    for (const sign of [-1, 1]) {
+      for (let t = 0; t <= 1.5 + 1e-9; t += step / 2) {
+        const pt = [d.c[0] + n[0] * t * sign, d.c[1] + n[1] * t * sign];
+        const i = Math.floor((pt[0] - b.x0) / step), j = Math.floor((pt[1] - b.y0) / step);
+        if (i < 0 || j < 0 || i >= nx || j >= ny) continue;
+        const k = j * nx + i;
+        if (inFurniture(pt)) break;
+        if (t > r + 0.3 && (before[k] === 1 || before[k] === 0)) break;
+        if (state[k] === 2) state[k] = 1;
+      }
     }
   }
   // flood from the seeds
@@ -239,6 +252,7 @@ export function walkLevel(part, { clear = 0.75, step = 0.1, seeds = [] } = {}) {
     const P = (x, y) => applyT(it.m, [x, y]);
     const front = [P(it.w / 2, it.d + off)];
     if (it.lib.use === 'any') return [...front, P(it.w / 2, -off), P(-off, it.d / 2), P(it.w + off, it.d / 2)];
+    if (it.lib.use === 'long') return it.d >= it.w ? [...front, P(-off, it.d / 2), P(it.w + off, it.d / 2), P(-off, it.d * 0.25), P(it.w + off, it.d * 0.25)] : [...front, P(it.w / 2, -off)];
     if (it.w > 2.4) front.push(P(it.w * 0.2, it.d + off), P(it.w * 0.8, it.d + off));
     return front;
   };
@@ -336,8 +350,12 @@ export function sunStudy(model) {
     const lv = model.levels.filter((l) => l.floor === fl);
     if (!lv.length) continue;
     const last = lv[lv.length - 1];
-    const holes = fl.spaces.filter((s) => s.cat === 'void' || s.cat === 'shared-outdoor').flatMap((s) => s.parts);
+    // an open-air gallery, walkway or bridge is a deck with air above and below it, not a storey of building: it is cut out of the
+    // solid block and put back as a thin slab at each of its levels (0.4 m), so the sun passes under and over it
+    const decks = fl.spaces.filter((s) => s.open && s.cat === 'circulation').flatMap((s) => s.parts);
+    const holes = [...fl.spaces.filter((s) => s.cat === 'void' || s.cat === 'shared-outdoor').flatMap((s) => s.parts), ...decks];
     tops.push({ polys: fl.plate, holes, top: fl.roof ? last.z : last.z + fl.height, bottom: lv[0].z, roof: fl.roof });
+    if (decks.length) for (const l of lv) tops.push({ polys: decks, holes: [], top: l.z + 0.2, bottom: l.z - 0.2, thin: true });
   }
   for (const nb of model.neighbours) tops.push({ polys: [nb.shape], holes: [], top: nb.height, bottom: 0 });
   const hMax = tops.reduce((m, t) => Math.max(m, t.top), 0);
@@ -366,11 +384,25 @@ export function sunStudy(model) {
     }
     return 0;
   };
+  // is there building at height h over (x, y)? Solid blocks stand on the ground; thin slabs (open decks) only between their own faces
+  const blockedAt = (x, y, h) => {
+    for (const t of tops) {
+      if (t.top <= h) break; // sorted tallest first
+      if (t.thin && h < t.bottom) continue;
+      let hit = false;
+      for (const P of t.P) if (inside(P, x, y)) { hit = true; break; }
+      if (!hit) continue;
+      let hole = false;
+      for (const Hh of t.H) if (inside(Hh, x, y)) { hole = true; break; }
+      if (!hole) return true;
+    }
+    return false;
+  };
   const shadedAt = (pt, z, sun) => {
     if (sun.alt <= 0.5) return true;
     const tan = Math.tan(rad(sun.alt));
     const tMax = Math.min(400, (hMax - z) / tan);
-    for (let t = 0.3; t <= tMax; t += t < 24 ? 0.6 : 1.5) if (topAt([pt[0] + sun.dir[0] * t, pt[1] + sun.dir[1] * t]) - z > t * tan + 0.05) return true;
+    for (let t = 0.3; t <= tMax; t += t < 24 ? 0.6 : 1.5) if (blockedAt(pt[0] + sun.dir[0] * t, pt[1] + sun.dir[1] * t, z + t * tan + 0.05)) return true;
     return false;
   };
   const targets = [];

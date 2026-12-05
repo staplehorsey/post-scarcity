@@ -65,6 +65,8 @@ const SAMPLE = {
   kinds: 14, toMatch: 21, visitors: 1.6e6, count: 229, kind: 'Terraced tower', pin: 'Big Sur', m: 99, floorSqft: TOWER.plateSqft, floorM2: TOWER.plateM2, groundSqft: TOWER.landSqft,
   sqftPerPerson: 3155, cellM: 250, limit: 280, year: TODAY.home.year, avgSqftPerHome: TODAY.home.avgSqftPerHome, avgSqftPerPerson: TODAY.home.avgSqftPerPerson,
   newHouseYear: TODAY.newHouse.year, newHouseMedianSqft: TODAY.newHouse.medianSqft, choreHoursPerHomePerDay: 4.4, upkeepFleet: 69.8e6, perHomeUpkeep: 0.509, build: '2026.12.04-4', seconds: 3.2,
+  // look inside one building
+  district: 'Riverside', id: '31.7.4', homes: 80, residents: 200, level: 12, top: 30, who: 'Family of 4', cardHomes: 95, cardPeople: 238, mapSqft: 7865, planSqft: 9367, homesPerFloor: 4, homeFloors: 20, clubFloors: 9,
 };
 const strict = new Proxy(SAMPLE, { get(t, k) { if (typeof k === 'symbol' || k in t) return t[k]; throw new Error(`label asked for "${String(k)}", which the sample does not have`); } });
 const LABEL_TEXT = Object.keys(C.LABELS).map((key) => [key, C.label(key, strict)]);

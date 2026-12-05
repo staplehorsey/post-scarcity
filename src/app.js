@@ -21,6 +21,7 @@ import { ATTRACTIONS, ATTRACTION_SOURCES } from './data/attractions.js';
 import { MADRID } from './data/madrid.js';
 import { BRECK } from './data/breckenridge.js';
 import { createCitySearch } from './search.js';
+import { label } from './copy.js';
 
 // ---------------------------------------------------------------- constants
 
@@ -30,6 +31,8 @@ const REDUCED = window.matchMedia && window.matchMedia('(prefers-reduced-motion:
 const SRC_BASE = new URL('./', import.meta.url);
 const WORKER_URL = window.MEGACITY_WORKER_URL || versioned(new URL('./worker.js', import.meta.url));
 const SKI_URL = window.MEGACITY_SKI_URL || new URL('./ski.js', import.meta.url).href;
+// "Look inside" (src/plangen/explorer.js): loaded with import() the first time a building is opened, never before
+const LOOK_URL = versioned(new URL('./plangen/explorer.js', import.meta.url));
 
 // Every constant that shapes the city comes from src/config.js (which points at the data modules).
 const PLATE_M2 = CONFIG.tower.plateM2;   // 25,000 sq ft floor plate
@@ -81,6 +84,8 @@ const state = {
   views: [],               // CityView per cluster
   terrainOverlays: [],
   lastRun: null,           // {clusters, stats}
+  look: null,              // the building open in "Look inside": { key: 'view.bx.by.slot', level, home }
+  pendingLook: null,       // one asked for by a link, opened when the city has grown
   nextId: 1,
 };
 let cancelToken = null;
@@ -419,6 +424,7 @@ function showBuilding(hit) {
     ['Elevation', `${nf0.format(b.elev)} m`],
   ];
   const dl = (list) => list.map(([a, c]) => `<dt>${a}</dt><dd>${c}</dd>`).join('');
+  const lookKey = `${Math.max(0, state.views.indexOf(v))}.${b.id}`;
   state.pickedBuilding = hit;
   detailLayer.setHover(hit);
   const html = `
@@ -426,6 +432,7 @@ function showBuilding(hit) {
       <p class="pop__eyebrow">One building</p>
       <p class="pop__title">${esc(b.type.label)}</p>
       <p class="pop__sub">${esc(b.type.blurb)}${pin ? ` Grown from ${esc(pin)}.` : ''}</p>
+      <div class="bcard__look"><button class="btn btn--primary btn--block" type="button" data-look="${esc(lookKey)}" aria-label="${esc(label('look.openAria', { kind: b.type.label }))}">${esc(label('look.open'))}<span class="bcard__badge">${esc(label('look.preview'))}</span></button><p class="bcard__lookStatus" role="status" hidden></p></div>
       <dl class="pop__dl" data-part="building">${dl(rows)}</dl>
       <p class="pop__h">Around it</p>
       <dl class="pop__dl" data-part="context">${dl(ctx)}</dl>
@@ -440,6 +447,45 @@ function showBuilding(hit) {
   detailLayer.setHover(hit);
   announce(`${b.type.label}, ${nf0.format(b.floors)} floors, ${nf0.format(b.households)} households.`);
 }
+
+// ---------------------------------------------------------------- look inside one building
+
+// The building's own numbers, exactly as its card shows them, for the explorer's header.
+function lookCard(v, t, o) {
+  const b = v.buildingInfo(t, o);
+  const fa = state.lastRun ? state.lastRun.floorArea : floorArea();
+  const pin = state.lastRun?.sourceNames?.[v.index]?.[v.result.owner[b.cell]];
+  return {
+    viewIndex: Math.max(0, state.views.indexOf(v)), id: b.id, kind: b.type.label, district: b.district || label('building.unnamed'), pin: pin || null,
+    floors: b.floors, heightM: b.heightM, households: b.households, people: b.people, plateM2: b.plateM2,
+    peoplePerHousehold: v.peoplePerHousehold, onePersonShare: US.onePersonHouseholds / US.households,
+    sqftPerPerson: fa.sqftPerPerson, privateSqft: HH.privateSqft,
+  };
+}
+
+let lookMod = null;
+// Open the explorer for building `key` ("view.blockX.blockY.slot"). The plangen modules load here, on first use.
+async function openLook(key, { initial = {}, button = null, fromLink = false } = {}) {
+  const m = /^(\d+)\.(-?\d+\.-?\d+\.\d+)$/.exec(String(key || ''));
+  const v = m && state.views[Number(m[1])];
+  const at = v && v.buildingById(m[2]);
+  if (!at) { state.look = null; writeHash(); return false; }
+  const status = button?.parentElement?.querySelector('.bcard__lookStatus');
+  if (button) { button.disabled = true; button.setAttribute('aria-busy', 'true'); }
+  if (!lookMod) { try { lookMod = await import(LOOK_URL); } catch (err) { console.warn('[megacity] the building explorer did not load:', err); lookMod = null; } }
+  if (button) { button.disabled = false; button.removeAttribute('aria-busy'); }
+  if (!lookMod) { if (status) { status.textContent = label('look.notYetLoad'); status.hidden = false; } return false; }
+  if (fromLink) map.setView(v.buildingLatLng(at.t, at.o), Math.max(map.getZoom(), 16), { animate: false });
+  state.look = { key, level: initial.level ?? null, home: initial.home ?? null };
+  writeHash();
+  lookMod.openLook({
+    rec: v.buildingRecord(at.t, at.o), card: lookCard(v, at.t, at.o), initial,
+    onChange: ({ level, home }) => { if (!state.look) return; state.look.level = level; state.look.home = home; writeHash(); },
+    onClose: () => { state.look = null; writeHash(); announce(label('look.back') + '.'); },
+  });
+  return true;
+}
+function closeLook() { if (lookMod && state.look) { const h = window.__look; if (h && h.el && h.el.isConnected) h.close(); } }
 
 // ---------------------------------------------------------------- inspector
 
@@ -982,6 +1028,7 @@ async function generate({ keepView = false } = {}) {
     if (all.isValid() && !keepView) fitTo(all, { maxZoom: 11 });
     layoutAttractionMarkers();
     announce(keepView ? 'The city has regrown.' : 'The city is ready. Zoom in to see the towers and gardens.');
+    if (state.pendingLook) { const pl = state.pendingLook; state.pendingLook = null; openLook(pl.key, { initial: pl, fromLink: true }); }
   } catch (err) {
     for (const b of built) { b.view?.remove(); b.terrain?.remove(); }
     progress.done();
@@ -1509,6 +1556,12 @@ function writeHash() {
   if (Math.abs(s.circ - DEFAULTS.circ) > 1e-9) parts.push('ca=' + s.circ.toFixed(2));
   if (state.pins.some((x) => x.pattern !== DEFAULT_PATTERN)) parts.push('pt=' + state.pins.map((x) => x.pattern).join(';'));
   if (state.theme !== SCN_DEFAULTS.theme) parts.push('t=' + state.theme);
+  const look = state.look || state.pendingLook;
+  if (look) {
+    parts.push('in=' + look.key);
+    if (look.level != null) parts.push('lv=' + look.level);
+    if (look.home) parts.push('hm=' + look.home);
+  }
   const h = '#' + parts.join('&');
   if (location.hash !== h) history.replaceState(null, '', location.pathname + location.search + h);
 }
@@ -1559,12 +1612,15 @@ export function parseHash(hash) {
   if (num('wp') !== undefined) sc.water = Math.min(2, Math.max(0, num('wp')));
   if (num('vp') !== undefined) sc.view = Math.min(2, Math.max(0, num('vp')));
   if (q.get('t') === 'night' || q.get('t') === 'day') out.theme = q.get('t');
+  // a building opened in "Look inside": in=view.blockX.blockY.slot, and the floor and home on screen
+  if (/^\d+\.-?\d+\.-?\d+\.\d+$/.test(q.get('in') || '')) out.look = { key: q.get('in'), level: num('lv') !== undefined ? Math.round(num('lv')) : null, home: /^H\d+$/.test(q.get('hm') || '') ? q.get('hm') : null };
   return out;
 }
 
 function loadFromHash() {
   const parsed = parseHash(location.hash);
   Object.assign(state.scenario, parsed.scenario);
+  state.pendingLook = parsed.look || null;
   writeScenarioToControls();
   if (parsed.theme && parsed.theme !== state.theme) setTheme(parsed.theme, { silent: true });
   suppressHash = true;
@@ -1718,8 +1774,13 @@ function bindUI() {
     applyAttractionFilter();
   });
   bindSkiModal();
+  document.addEventListener('click', (e) => {
+    const bt = e.target.closest('[data-look]');
+    if (bt && !bt.disabled) { e.preventDefault(); openLook(bt.dataset.look, { button: bt }); }
+  });
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
+      if (state.look) { closeLook(); return; }
       if (ski.open) { e.preventDefault(); closeSkiModal(); }
       else if (state.dropMode) { setDropMode(false); announce('Pin drop cancelled.'); }
       else if (state.openAttr) closeAttraction();
@@ -1761,7 +1822,7 @@ function boot() {
   // Test and debugging hook.
   window.__megacity = {
     state, map, get detail() { return detailLayer; }, generate, cancel, addPin, applyPreset, parseHash, clusterPins, compareToState,
-    setTheme, openAttraction, closeAttraction, floorArea, US, CONFIG, BUILD, walkAround, showBuilding, get relief() { return reliefLayer; }, compareArea, demandFor, mixParams, layoutAttractionMarkers,
+    setTheme, openAttraction, closeAttraction, floorArea, US, CONFIG, BUILD, openLook, closeLook, walkAround, showBuilding, get relief() { return reliefLayer; }, compareArea, demandFor, mixParams, layoutAttractionMarkers,
   };
 }
 

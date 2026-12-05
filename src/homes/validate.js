@@ -2,9 +2,13 @@
 // Every message is { rule, where, msg }. Rules, thresholds and their sources are documented in SCHEMA.md.
 import {
   polyArea, bbox, centroid, pointInPoly, fastIn, polysOverlap, polyInside, areaOutside, overlapArea, sharedEdges, segDist, dist, round, rect, polyT, applyT,
+  obb, isOrtho, diameter, sheetBearing,
 } from './geom.js';
-import { resolveBuilding, resolveUnit, PRIVATE_TARGET, COMMONS_TARGET, TYPES, LIFT_CARS } from './schema.js';
+import { resolveBuilding, resolveUnit, floorView, PRIVATE_TARGET, COMMONS_TARGET, TYPES, LIFT_CARS } from './schema.js';
 import { unitTravel, walkLevel, sightContext, castSight, sunStudy, occupancyOf, stairLength } from './analysis.js';
+import { programmeReport, COMFORT, linkedRatios } from './programme.js';
+import { tierReport, ACCESS, roundPeople } from './tiers.js';
+import { symbolTest, floorSilhouette } from './symbol.js';
 
 export const RULES = {
   privateTol: 0.01, commonsTol: 0.02,
@@ -13,14 +17,14 @@ export const RULES = {
   storageShare: 0.08, triangle: [4.0, 7.9],
   maxTravel: 45, maxDoorsPerLanding: 8,
   householdsPerLift: 60, twoLiftsFromDwellings: 30, twoLiftsAboveHeight: 18, storeysPerExtraLift: 20,
-  bedAccess: 0.6, gridStep: 0.3,
+  bedAccess: 0.6, gridStep: 0.3, gridStepAngled: 0.25,
   // ---- phase H4a (sources in SCHEMA.md)
   homeTravel: 9, homeTravelCap: 38, totalTravel: 76, corridorWarn: 30, deadEndWarn: 7.5, deadEnd: 15, singleStairHeight: 11,
   stairSeparation: 1 / 3, exitSeparation: 1 / 3, twoExitsAbove: 49, threeExitsAbove: 500, fourExitsAbove: 1000, exitWidthPerPerson: 0.0051, exitDoorMin: 0.813, commonPath: 23,
   guardHeight: 1.1, walk: 0.75, walkAccessible: 0.9, chairPull: 0.45, bedAccessAccessible: 0.75, aisle: 1.0, aisleAccessible: 1.2,
   roomMinWidth: 2.4, roomMaxRatio: 2.5, stairRise: [0.15, 0.22], stairGoing: 0.22, stairWidth: 0.8, stairHeadroom: 2.0,
   corridorWidth: 1.2, partJoin: 1.2, peoplePerWc: 75, landingDaylight: 12, destination: 60, seatSpacing: 30, rampMax: 12, liftCarMin: [1.1, 1.4],
-  sunShade: 0.5, coveredShare: 0.5, worktop: [[2, 4.33], [4, 4.73], [5, 5.63], [8, 6.73]],
+  sunShade: 0.5, coveredShare: 0.5, terraceNorth: 67.5, worktop: [[2, 4.33], [4, 4.73], [5, 5.63], [8, 6.73]],
 };
 
 const dirKey = (n) => Math.round(((Math.atan2(n[1], n[0]) * 180) / Math.PI + 360) / 45) % 8;
@@ -189,6 +193,7 @@ export function validateUnit(u0, opts = {}) {
     return seen;
   };
   if (!front.length) E('no-entry', 'the unit has no front door (entry(...))');
+  else if (multi && !front.some((d) => (d.lv ?? 0) === u.entryLevel)) E('no-entry', `entryLevel says the front door is on level ${u.entryLevel} of this home, but it is drawn on level ${front[0].lv ?? 0}: put entry(...) on the level the access deck is on, or correct entryLevel`);
   else {
     const starts = front.map((d) => d.a);
     const seen = reach(starts);
@@ -217,7 +222,7 @@ export function validateUnit(u0, opts = {}) {
   const outs = u.rooms.filter((r) => r.outdoor);
   if (!outs.length) E('no-outdoor', 'the unit has no private outdoor room');
   else {
-    const best = Math.max(...outs.map((r) => Math.min(r.bbox.w, r.bbox.h)));
+    const best = Math.max(...outs.map((r) => obb(r.poly).h)); // the short side of the room at whatever angle it is drawn
     metrics.outdoorDepth = best;
     if (best < minOutdoor - 1e-6) E('outdoor-depth', `the deepest private outdoor room is ${round(best)} m; minimum is ${minOutdoor} m`);
   }
@@ -302,7 +307,7 @@ export function validateUnit(u0, opts = {}) {
   // room proportions
   for (const r of indoor) {
     if (!r.habitable || r.stair) continue;
-    const s = Math.min(r.bbox.w, r.bbox.h), l = Math.max(r.bbox.w, r.bbox.h);
+    const ob = obb(r.poly), s = ob.h, l = ob.w;
     if (s < RULES.roomMinWidth - 1e-6) W('room-proportion', `room ${r.id} (${r.name}) is ${round(s, 2)} m wide; habitable rooms narrower than ${RULES.roomMinWidth} m are hard to furnish`);
     else if (l / s > RULES.roomMaxRatio + 1e-6 && r.isRect) W('room-proportion', `room ${r.id} (${r.name}) is ${round(l, 1)} x ${round(s, 1)} m, longer than ${RULES.roomMaxRatio}:1; only halls and galleries should be that shape`);
   }
@@ -348,7 +353,10 @@ export function validateUnit(u0, opts = {}) {
     if (tr.max > RULES.homeTravelCap + 0.05 && tr.exits < 2) E('home-travel', `it is ${round(tr.max, 1)} m from the far corner of ${tr.room} to the only exit; with one exit the limit is ${RULES.homeTravelCap} m even with sprinklers and a protected hall. Add a second exit`);
     const dg = Math.hypot(u.bbox.w, u.bbox.h);
     if (tr.exits >= 2 && tr.exitGap < dg / 3 - 0.05) W('exits-close', `the home's two exits are ${round(tr.exitGap, 1)} m apart; a second exit should be remote from the first (a third of the home's diagonal, ${round(dg / 3, 1)} m)`);
-    for (const up of tr.upper) if (!up.ok) E('duplex-escape', `level ${up.lv} of this home has no escape of its own: protect the internal stair (protected: true on the stair rooms of both levels, with sprinklers) or give the level its own exit`);
+    for (const up of tr.upper) if (!up.ok) E('duplex-escape', `level ${up.lv} of this home${up.below ? ', a flight below its front door,' : ''} has no escape of its own: protect the internal stair (protected: true on the stair rooms of ${up.flights > 1 ? 'every level it passes' : 'both levels'}, with sprinklers) or give the level its own exit`);
+    metrics.entryLevel = u.entryLevel;
+    // step-free, level by level: the entry level is level with the deck its door is on; every other level is a private flight away
+    metrics.stepFreeLevels = u.parts.map((q, k) => k === u.entryLevel && !q.rooms.some((r) => r.level) && !q.doors.some((d) => d.step));
   }
 
   // ---- internal stairs of a multi-level home
@@ -359,7 +367,7 @@ export function validateUnit(u0, opts = {}) {
     const risers = Math.ceil(h / RULES.stairRise[1] - 1e-9), run = (risers - 1) * RULES.stairGoing;
     for (const l of u.stairLinks) {
       const r = u.roomById.get(l.a);
-      const long = Math.max(r.bbox.w, r.bbox.h), short = Math.min(r.bbox.w, r.bbox.h);
+      const ob = obb(r.poly), long = ob.w, short = ob.h;
       const flights = Math.max(1, Math.min(2, Math.floor(short / RULES.stairWidth)));
       const have = flights === 1 ? long : 2 * (long - short / 2); // a dog-leg loses a half landing at the turn
       if (short < RULES.stairWidth - 1e-6) E('stair-size', `stair ${r.id} is ${round(short, 2)} m wide; an internal stair needs ${RULES.stairWidth} m`);
@@ -453,8 +461,26 @@ export function unitSightline(u, sl) {
  * Shortest walking distances over the circulation of a floor, on a grid.
  * maps[i] is the distance field to stairs[i]; field(points) makes one to anything else; trace(map, k) walks down it.
  */
-export function travelGrid(fl, step = RULES.gridStep, extraWalk = []) {
+/**
+ * True when the floor's circulation or homes stand at an angle to the sheet: the travel grid then runs finer (0.25 m) and steps to
+ * sixteen neighbours instead of eight, so a corridor at 16 degrees does not read 7% long (see SCHEMA.md, "Angled geometry").
+ */
+export function floorAngled(fl) {
+  return fl.spaces.some((s) => s.walk && s.parts.some((q) => !isOrtho(q))) || fl.units.some((p) => p.tilt) || fl.cores.some((c) => !isOrtho(c.poly));
+}
+export function travelGrid(fl, step0 = null, extraWalk = [], opts = {}) {
+  const angled = opts.angled ?? floorAngled(fl);
+  const step = step0 ?? (angled ? RULES.gridStepAngled : RULES.gridStep);
   const b = fl.bbox, nx = Math.ceil(b.w / step) + 2, ny = Math.ceil(b.h / step) + 2;
+  // neighbours: the eight round a cell, and on an angled floor the eight knight's moves as well (each passes between two cells, both of which must be floor)
+  // (flat arrays: this is the inner loop of every distance field. MV: di, dj, then the two cells a knight's move passes between, or 9 for none)
+  const mv = [], mc = [];
+  for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) if (di || dj) { mv.push(di, dj, 9, 9, 9, 9); mc.push((di && dj ? Math.SQRT2 : 1) * step); }
+  if (angled) for (const [di, dj] of [[1, 2], [2, 1], [-1, 2], [-2, 1], [1, -2], [2, -1], [-1, -2], [-2, -1]]) {
+    if (Math.abs(di) === 2) mv.push(di, dj, Math.sign(di), 0, Math.sign(di), dj); else mv.push(di, dj, 0, Math.sign(dj), di, Math.sign(dj));
+    mc.push(Math.sqrt(5) * step);
+  }
+  const MV = Int8Array.from(mv), MC = Float64Array.from(mc), NM = MC.length;
   const x0 = b.x0 - step, y0 = b.y0 - step;
   const walk = new Int16Array(nx * ny).fill(-1);
   const walkSpaces = [...fl.spaces.filter((s) => s.walk), ...extraWalk];
@@ -467,6 +493,23 @@ export function travelGrid(fl, step = RULES.gridStep, extraWalk = []) {
     }
   });
   const at = (k) => { const i = k % nx, j = (k - i) / nx; return [x0 + (i + 0.5) * step, y0 + (j + 0.5) * step]; };
+  // an enclosed walk space (enclosed: true) has a wall to its walk neighbours: the grid crosses that line only at a door or opening
+  // declared between the two (or anywhere, if they are joined by open())
+  const anyEnclosed = walkSpaces.some((q) => q.enclosed);
+  const passes = new Map();
+  if (anyEnclosed) {
+    const idx = new Map(walkSpaces.map((q, i) => [q.id, i]));
+    for (const d of fl.doors || []) if (idx.has(d.a) && idx.has(d.b)) { const key = Math.min(idx.get(d.a), idx.get(d.b)) + ':' + Math.max(idx.get(d.a), idx.get(d.b)); (passes.get(key) || passes.set(key, []).get(key)).push({ c: d.c, r: d.w / 2 + step }); }
+    for (const [a, b] of fl.opens || []) if (idx.has(a) && idx.has(b)) passes.set(Math.min(idx.get(a), idx.get(b)) + ':' + Math.max(idx.get(a), idx.get(b)), 'open');
+  }
+  const crossOk = (sa, sb, k) => {
+    if (!anyEnclosed || sa === sb || !(walkSpaces[sa].enclosed || walkSpaces[sb].enclosed)) return true;
+    const ps = passes.get(Math.min(sa, sb) + ':' + Math.max(sa, sb));
+    if (!ps) return false;
+    if (ps === 'open') return true;
+    const c = at(k);
+    return ps.some((q) => Math.hypot(c[0] - q.c[0], c[1] - q.c[1]) <= q.r);
+  };
   const dijkstra = (seeds) => {
     const d = new Float32Array(nx * ny).fill(Infinity);
     // a binary heap in two flat arrays (no garbage)
@@ -483,20 +526,23 @@ export function travelGrid(fl, step = RULES.gridStep, extraWalk = []) {
       for (;;) { let c = 2 * i + 1; if (c >= hn) break; if (c + 1 < hn && hv[c + 1] < hv[c]) c++; if (hv[c] >= lv) break; hv[i] = hv[c]; hk[i] = hk[c]; i = c; }
       hv[i] = lv; hk[i] = lk;
     };
-    for (const [k, v] of seeds) if (v < d[k]) { d[k] = v; push(k, v); }
+    for (const [k, v0] of seeds) { const v = Math.fround(v0); if (v < d[k]) { d[k] = v; push(k, v); } }
     while (hn) {
       const v = hv[0], k = hk[0];
       pop();
-      if (v > d[k] + 1e-4) continue;
+      if (v > d[k]) continue; // an out-of-date entry
       const i = k % nx, j = (k - i) / nx;
-      for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
-        if (!di && !dj) continue;
+      for (let q = 0; q < NM; q++) {
+        const o = q * 6, di = MV[o], dj = MV[o + 1];
         const ii = i + di, jj = j + dj;
         if (ii < 0 || jj < 0 || ii >= nx || jj >= ny) continue;
         const kk = jj * nx + ii;
         if (walk[kk] < 0) continue;
-        if (di && dj && (walk[j * nx + ii] < 0 || walk[jj * nx + i] < 0)) continue; // no corner cutting
-        const nv = v + (di && dj ? Math.SQRT2 : 1) * step;
+        if (MV[o + 2] !== 9) { if (walk[(j + MV[o + 3]) * nx + i + MV[o + 2]] < 0 || walk[(j + MV[o + 5]) * nx + i + MV[o + 4]] < 0) continue; } // a knight's move passes between two cells
+        else if (di && dj && (walk[j * nx + ii] < 0 || walk[jj * nx + i] < 0)) continue; // no corner cutting
+        if (anyEnclosed && walk[kk] !== walk[k] && !crossOk(walk[k], walk[kk], k)) continue; // a wall between two walk spaces
+        // rounded to the precision it is stored at, so an equal value is never taken for a shorter one
+        const nv = Math.fround(v + MC[q]);
         if (nv < d[kk]) { d[kk] = nv; push(kk, nv); }
       }
     }
@@ -512,7 +558,7 @@ export function travelGrid(fl, step = RULES.gridStep, extraWalk = []) {
     }
     return best;
   };
-  const seedsNearPoly = (poly) => {
+  const seedsNearPoly = (poly, reach = step * 0.75) => {
     const sb = bbox(poly), out = [];
     for (let j = Math.max(0, Math.floor((sb.y0 - y0) / step) - 2); j <= Math.min(ny - 1, Math.ceil((sb.y1 - y0) / step) + 2); j++) {
       for (let i = Math.max(0, Math.floor((sb.x0 - x0) / step) - 2); i <= Math.min(nx - 1, Math.ceil((sb.x1 - x0) / step) + 2); i++) {
@@ -521,9 +567,11 @@ export function travelGrid(fl, step = RULES.gridStep, extraWalk = []) {
         const c = [x0 + (i + 0.5) * step, y0 + (j + 0.5) * step];
         let near = Infinity;
         for (let e = 0; e < poly.length; e++) near = Math.min(near, segDist(c, poly[e], poly[(e + 1) % poly.length]));
-        if (near <= step * 0.75) out.push([k, near]);
+        if (near <= reach) out.push([k, near]);
       }
     }
+    // the grid's phase can leave the nearest row of cells just over three quarters of a step from the core's wall: look one step further
+    if (!out.length && reach < step * 1.3) return seedsNearPoly(poly, step * 1.3);
     return out;
   };
   const seedsNearPoints = (pts, costs = null) => pts.map((p, i) => [cellNear(p, 0.9), costs ? costs[i] : 0]).filter(([k]) => k >= 0);
@@ -541,19 +589,32 @@ export function travelGrid(fl, step = RULES.gridStep, extraWalk = []) {
     let guard = nx * ny;
     while (map[k] > step && guard-- > 0) {
       const i = k % nx, j = (k - i) / nx;
-      let best = -1, bv = map[k];
-      for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
-        const ii = i + di, jj = j + dj;
-        if ((!di && !dj) || ii < 0 || jj < 0 || ii >= nx || jj >= ny) continue;
-        const kk = jj * nx + ii;
-        if (walk[kk] >= 0 && map[kk] < bv - 1e-6) { bv = map[kk]; best = kk; }
+      let best = -1, bv = map[k], bs = 0;
+      if (!angled) {
+        for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
+          const ii = i + di, jj = j + dj;
+          if ((!di && !dj) || ii < 0 || jj < 0 || ii >= nx || jj >= ny) continue;
+          const kk = jj * nx + ii;
+          if (walk[kk] >= 0 && map[kk] < bv - 1e-6) { bv = map[kk]; best = kk; }
+        }
+      } else {
+        // sixteen neighbours: follow the move the distance field was built with (the steepest fall per metre)
+        for (let q = 0; q < NM; q++) {
+          const o = q * 6, ii = i + MV[o], jj = j + MV[o + 1];
+          if (ii < 0 || jj < 0 || ii >= nx || jj >= ny) continue;
+          const kk = jj * nx + ii;
+          if (walk[kk] < 0 || !(map[kk] < map[k] - 1e-6)) continue;
+          if (MV[o + 2] !== 9 && (walk[(j + MV[o + 3]) * nx + i + MV[o + 2]] < 0 || walk[(j + MV[o + 5]) * nx + i + MV[o + 4]] < 0)) continue;
+          const slope = (map[k] - map[kk]) / MC[q];
+          if (slope > bs + 1e-6) { bs = slope; best = kk; }
+        }
       }
       if (best < 0) break;
       k = best; out.push(k);
     }
     return out;
   };
-  return { stairs, maps, cellNear, walk, walkSpaces, nx, ny, x0, y0, step, field, coreField, trace, at, coreDoors };
+  return { stairs, maps, cellNear, walk, walkSpaces, nx, ny, x0, y0, step, field, coreField, trace, at, coreDoors, angled };
 }
 
 const outwardOf = (d, outline) => {
@@ -566,7 +627,7 @@ const WC_TYPES = new Set(['restaurant', 'dininghall', 'bar', 'cafe', 'theatre', 
 const NON_LOBBY = new Set(['corridor', 'gallery', 'bridge', 'circulation', 'cloister', 'coveredwalk', 'link', 'court']);
 
 /** The door graph of a floor: which spaces and cores join which (declared doors, open(), and walk spaces that share an edge). */
-function floorGraph(fl) {
+export function floorGraph(fl) {
   const adj = new Map();
   const add = (a, b) => { (adj.get(a) || adj.set(a, new Set()).get(a)).add(b); (adj.get(b) || adj.set(b, new Set()).get(b)).add(a); };
   for (const s of fl.spaces) adj.set(s.id, adj.get(s.id) || new Set());
@@ -575,6 +636,7 @@ function floorGraph(fl) {
   for (const [a, b] of fl.opens) add(a, b);
   const walks = fl.spaces.filter((s) => s.walk);
   for (let i = 0; i < walks.length; i++) for (let j = i + 1; j < walks.length; j++) {
+    if (walks[i].enclosed || walks[j].enclosed) continue; // an enclosed space joins its neighbours only by its declared doors and open()
     if (walks[i].parts.some((p) => walks[j].parts.some((q) => sharedEdges(p, q, 0.01, 0.9).length))) add(walks[i].id, walks[j].id);
   }
   // a core with no declared door is entered from any walk space it touches
@@ -669,7 +731,34 @@ function validateFloor(fl, model, E, W, metrics, ctx) {
   const graph = floorGraph(fl);
   const spaceById = new Map(fl.spaces.map((s) => [s.id, s]));
   const coreById = new Map(fl.cores.map((c) => [c.id, c]));
-  const diag = Math.hypot(fl.bbox.w, fl.bbox.h);
+  // the overall diagonal: of the bounding box for a plate square to the sheet (as always), of the plate itself when it stands at an angle
+  const diag = fl.plate.every((q) => isOrtho(q)) ? Math.hypot(fl.bbox.w, fl.bbox.h) : diameter(fl.plate);
+  // ---- several structures on one floor (segments tied by bridges and by cores in the gaps): each is served by the stairs it holds or
+  // touches and by those its people can walk to, across a bridge if need be. Every structure with homes or shared rooms needs two.
+  const structs = fl.structures || [];
+  const multi = structs.length > 1;
+  const structName = (st) => {
+    const c = [(st.bbox.x0 + st.bbox.x1) / 2, (st.bbox.y0 + st.bbox.y1) / 2], m = [(fl.bbox.x0 + fl.bbox.x1) / 2, (fl.bbox.y0 + fl.bbox.y1) / 2];
+    const v = [c[0] - m[0], c[1] - m[1]];
+    return `structure ${st.id + 1} of ${structs.length} (${Math.hypot(v[0], v[1]) < 0.08 * Math.hypot(fl.bbox.w, fl.bbox.h) ? 'in the middle' : 'to the ' + compassOf(v, model.north).name}, ${round(st.area, 0)} m2)`;
+  };
+  const serving = new Map(); // structure id -> Set of stair indices
+  if (multi) {
+    const near = (poly, st) => st.polys.some((q) => polysOverlap(poly, q, 0.02) || sharedEdges(poly, q, 0.6, 0.3).length > 0);
+    for (const st of structs) {
+      const set = new Set();
+      stairs.forEach((c, i) => { if (near(c.poly, st)) set.add(i); });
+      // where its people are: front doors, the doors of its shared rooms, and its circulation
+      const anchors = [];
+      for (const p of fl.units) if (structs.at(centroid(p.outline)) === st.id) for (const d of p.unit.doors.filter((q) => q.b === 'out')) { const n = outwardOf(d, p.outline); anchors.push([d.c[0] + n[0] * 0.35, d.c[1] + n[1] * 0.35]); }
+      for (const sp of fl.spaces) for (const part of sp.parts) if (structs.at(centroid(part)) === st.id) { if (sp.walk) anchors.push(centroid(part)); else if (sp.cat === 'commons') for (const d of fl.doors) if (d.a === sp.id || d.b === sp.id) anchors.push(d.c); }
+      for (const a of anchors) { const k = g.cellNear(a, 1.2); if (k >= 0) g.maps.forEach((m, i) => { if (isFinite(m[k])) set.add(i); }); }
+      st.occupied = fl.units.some((p) => structs.at(centroid(p.outline)) === st.id) || fl.spaces.some((sp) => sp.cat === 'commons' && sp.parts.some((part) => structs.at(centroid(part)) === st.id));
+      serving.set(st.id, set);
+      if (!fl.roof && st.occupied && stairs.length >= 2 && set.size < 2) E('two-stairs', `${structName(st)} can reach ${set.size} stair${set.size === 1 ? '' : 's'} (${[...set].map((i) => stairs[i].id).join(', ') || 'none'}); each structure needs two means of escape: two stairs of its own, or one and a bridge to another structure's`, where);
+    }
+    metrics.structures = Math.max(metrics.structures || 0, structs.length);
+  }
   // final exits at ground level: doors from a walk space to the outside
   const finalDoors = isGround ? fl.doors.filter((d) => d.b === 'out' && (spaceById.get(d.a)?.walk || coreById.get(d.a)?.kind === 'stair')) : [];
   const outMap = finalDoors.length ? g.field(finalDoors.map((d) => d.c)) : null;
@@ -689,7 +778,14 @@ function validateFloor(fl, model, E, W, metrics, ctx) {
     const landings = new Map();
     let worst = 0, worstTotal = 0, worstDead = 0;
     const circWindows = fl.windows.filter((w) => spaceById.get(w.room)?.walk);
-    const daylit = (pt) => circWindows.some((w) => dist(pt, w.c) <= RULES.landingDaylight) || fl.spaces.some((s) => s.walk && (s.open || s.outdoor) && s.parts.some((p) => { const c = centroid(p); return dist(pt, c) <= RULES.landingDaylight || pointInPoly(pt, p); }));
+    // daylight reaches a front door from the nearest point of any glass on the circulation, or of any open-air walk space (not only their centres),
+    // and along the landing as well as in a straight line: a window round the corner of an L-shaped landing still lights it
+    const nearSeg = (pt, a, c) => segDist(pt, a, c);
+    const lightPts = [...circWindows.flatMap((w) => (w.p1 && w.p2 ? [w.p1, w.c, w.p2] : [w.c])), ...fl.spaces.filter((s) => s.walk && (s.open || s.outdoor)).flatMap((s) => s.parts.flatMap((p) => [...p, centroid(p)]))];
+    const lightField = lightPts.length ? g.field(lightPts) : null;
+    const daylit = (pt) => circWindows.some((w) => (w.p1 && w.p2 ? nearSeg(pt, w.p1, w.p2) : dist(pt, w.c)) <= RULES.landingDaylight)
+      || fl.spaces.some((s) => s.walk && (s.open || s.outdoor) && s.parts.some((p) => pointInPoly(pt, p) || p.some((a, i) => nearSeg(pt, a, p[(i + 1) % p.length]) <= RULES.landingDaylight)))
+      || (() => { if (!lightField) return false; const k = g.cellNear(pt); return k >= 0 && lightField[k] <= RULES.landingDaylight; })();
     let darkDoors = 0;
     for (const p of fl.units) {
       const fronts = p.unit.doors.filter((d) => d.b === 'out' && !d.escape);
@@ -709,8 +805,11 @@ function validateFloor(fl, model, E, W, metrics, ctx) {
           const loose = flood((s) => s.cat === 'circulation' || s.cat === 'commons' || (s.outdoor && s.walk));
           // every stair it can reach must be reachable by circulation alone, and so must a passenger lift
           const need = [...stairs.map((c) => [`stair ${c.id}`, [c]]), ['passenger lift', paxLifts]];
+          // two stairs reached by circulation alone are the two means of escape: a further stair that happens to lie beyond a shared room is a bonus, not a route
+          const stairsByCirculation = stairs.filter((c) => strict.has(c.id)).length;
           for (const [what, list] of need) {
             if (!list.length || list.some((c) => strict.has(c.id))) continue;
+            if (what.startsWith('stair') && stairsByCirculation >= 2) continue;
             if (list.some((c) => loose.has(c.id))) {
               const through = [...loose].map((id) => spaceById.get(id)).filter((s) => s && s.cat === 'commons' && [...(graph.get(s.id) || [])].some((x) => strict.has(x) || list.some((c) => c.id === x)));
               E('commons-is-route', `unit ${p.label}: the only way from the front door to ${what.startsWith('stair') ? what : 'a ' + what} is through ${names(through.map((s) => `${s.name} (${s.id})`)) || 'a commons space'}, which is counted as commons. The route home is circulation, however it is furnished`, where);
@@ -731,15 +830,31 @@ function validateFloor(fl, model, E, W, metrics, ctx) {
         const total = inside + ds[0].d;
         worstTotal = Math.max(worstTotal, total);
         if (total > RULES.totalTravel) E('escape-travel', `unit ${p.label}: ${round(total, 1)} m from the far corner of the home to a stair (${round(inside, 1)} m inside, ${round(ds[0].d, 1)} m outside); the limit is ${RULES.totalTravel} m`, where);
+        // a declared second exit (escape: true) that opens onto circulation reaching another stair is a second means of escape
+        const reach = new Set(ds.map((x) => x.i));
+        for (const e of escapes.filter((q) => q.escape)) {
+          const ne = outwardOf(e, p.outline), ke = g.cellNear([e.c[0] + ne[0] * 0.35, e.c[1] + ne[1] * 0.35]);
+          if (ke >= 0) g.maps.forEach((m, i) => { if (isFinite(m[ke])) reach.add(i); });
+        }
         if (stairs.length >= 2) {
-          if (ds.length < 2) {
+          if (ds.length < 2 && reach.size >= 2) { /* two stairs, one by the front door and one by the escape door: no shared route to measure */ }
+          else if (ds.length < 2) {
             const msg = `unit ${p.label}: only one stair can be reached from the front door`;
             if (ctx.topDwelling > RULES.singleStairHeight) E('one-escape', `${msg}; above ${RULES.singleStairHeight} m every home needs two stairs it can reach by separate routes`, where); else W('one-escape', msg, where);
           } else {
             // how far the two routes run together before they part
             const p1 = g.trace(g.maps[ds[0].i], k), p2 = g.trace(g.maps[ds[1].i], k);
-            let shared = 0;
-            for (let i = 0; i < Math.min(p1.length, p2.length); i++) { if (dist(g.at(p1[i]), g.at(p2[i])) > 0.95) break; shared = i * g.step; }
+            let shared = 0, run = 0;
+            // on an angled floor the two traces are compared by distance walked, since their cells are not laid down at one pace
+            if (g.angled) {
+              let j2 = 0, run2 = 0;
+              for (let i = 1; i < p1.length; i++) {
+                run += dist(g.at(p1[i - 1]), g.at(p1[i]));
+                while (j2 + 1 < p2.length && run2 + dist(g.at(p2[j2]), g.at(p2[j2 + 1])) <= run + 1e-6) { run2 += dist(g.at(p2[j2]), g.at(p2[j2 + 1])); j2++; }
+                if (dist(g.at(p1[i]), g.at(p2[j2])) > 0.95) break;
+                shared = run;
+              }
+            } else for (let i = 0; i < Math.min(p1.length, p2.length); i++) { if (dist(g.at(p1[i]), g.at(p2[i])) > 0.95) break; shared = i * g.step; }
             if (shared >= Math.min(ds[0].d, ds[1].d) - 0.6) shared = Math.min(ds[0].d, ds[1].d); // one stair lies on the way to the other
             worstDead = Math.max(worstDead, shared);
             if (shared > RULES.deadEnd) E('dead-end', `unit ${p.label}: the routes to its two stairs run together for ${round(shared, 1)} m before they part; the limit for a dead end is ${RULES.deadEnd} m`, where);
@@ -781,10 +896,31 @@ function validateFloor(fl, model, E, W, metrics, ctx) {
   // ---- stairs must be apart, and not off one lobby
   if (stairs.length >= 2 && !fl.roof) {
     const pos = (c) => { const ds = g.coreDoors(c); return ds.length ? ds : [centroid(c.poly)]; };
-    let far = 0;
-    for (let i = 0; i < stairs.length; i++) for (let j = i + 1; j < stairs.length; j++) for (const a of pos(stairs[i])) for (const b of pos(stairs[j])) far = Math.max(far, dist(a, b));
-    metrics.stairSeparation = Math.min(metrics.stairSeparation ?? Infinity, round(far, 1));
-    if (far < diag * RULES.stairSeparation - 0.05) E('stair-separation', `the stairs are at most ${round(far, 1)} m apart; two means of escape must be at least a third of the floor's diagonal apart (${round(diag * RULES.stairSeparation, 1)} m of ${round(diag, 1)} m)`, where);
+    // one floor, one structure: every stair against the floor's diagonal. Several structures: each against its own diagonal ("the building
+    // or area to be served", IBC 1007.1.1), with the stairs that serve it, its own or reached across a bridge
+    const cases = multi ? structs.filter((st) => st.occupied && serving.get(st.id).size >= 2).map((st) => ({ idx: [...serving.get(st.id)], dg: st.diag, what: structName(st), of: 'that structure' })) : [{ idx: stairs.map((_, i) => i), dg: diag, what: null, of: 'the floor' }];
+    let ratedGrid;
+    for (const cs of cases) {
+      let far = 0;
+      for (const i of cs.idx) for (const j of cs.idx) if (i < j) for (const a of pos(stairs[i])) for (const b of pos(stairs[j])) far = Math.max(far, dist(a, b));
+      metrics.stairSeparation = Math.min(metrics.stairSeparation ?? Infinity, round(far, 1));
+      if (far >= cs.dg * RULES.stairSeparation - 0.05) continue;
+      // IBC 1007.1.1 exception 1: stairs joined by a 1-hour rated corridor are measured along the shortest line of travel within that corridor
+      const ratedSpaces = fl.spaces.filter((s) => s.walk && s.cat === 'circulation' && !s.open && !s.outdoor && s.rated === true);
+      let along = 0;
+      if (ratedSpaces.length) {
+        const gr = ratedGrid || (ratedGrid = travelGrid({ ...fl, spaces: ratedSpaces }, null, [], { angled: g.angled }));
+        for (const i of cs.idx) for (const j of cs.idx) if (i < j) {
+          // from the door (or edge) of one stair to the door (or edge) of the other, inside the rated corridor only
+          const mi = gr.maps[gr.stairs.indexOf(stairs[i])], mj = gr.maps[gr.stairs.indexOf(stairs[j])];
+          let dmin = Infinity;
+          for (let k = 0; k < mi.length; k++) if (mj[k] <= gr.step && mi[k] < dmin) dmin = mi[k];
+          if (isFinite(dmin)) along = Math.max(along, dmin);
+        }
+      }
+      if (along) metrics.stairSeparationAlongCorridor = Math.min(metrics.stairSeparationAlongCorridor ?? Infinity, round(along, 1));
+      if (along < cs.dg * RULES.stairSeparation - 0.05) E('stair-separation', `${cs.what ? cs.what + ': its' : 'the'} stairs are at most ${round(far, 1)} m apart in a straight line${along ? ` and ${round(along, 1)} m apart along the rated corridor that joins them` : ''}; two means of escape must be at least a third of ${cs.of === 'the floor' ? "the floor's" : "that structure's"} diagonal apart (${round(cs.dg * RULES.stairSeparation, 1)} m of ${round(cs.dg, 1)} m). Stairs joined by a 1-hour fire-rated corridor may be measured along it (IBC 1007.1.1 exception 1): mark the corridor spaces rated: true, or set ratedCorridors: true on the floor or building`, where);
+    }
     // every stair off one room: one lobby, landing or hall (not a corridor run), with the stair doors a short walk apart
     const off = (c) => [...(graph.get(c.id) || [])].map((id) => spaceById.get(id)).filter(Boolean);
     const lobbies = new Map();
@@ -820,9 +956,10 @@ function validateFloor(fl, model, E, W, metrics, ctx) {
   // ---- corridor widths
   for (const s of fl.spaces) {
     if (!s.walk || s.cat !== 'circulation' || s.type === 'landing' || s.type === 'lobby') continue;
-    const widths = s.parts.filter((p) => polyArea(p) > 1.5).map((p) => { const b = bbox(p); return Math.min(b.w, b.h); });
+    // widths are those of each part's own rectangle, at whatever angle it runs
+    const widths = s.parts.filter((p) => polyArea(p) > 1.5).map((p) => obb(p).h);
     // a strip narrower than the limit only matters when it is not just a sliver beside a wider part
-    const narrow = s.parts.filter((p) => { const b = bbox(p); return Math.min(b.w, b.h) < RULES.corridorWidth - 1e-6 && Math.max(b.w, b.h) > 2.4 && !s.parts.some((q) => q !== p && sharedEdges(p, q, 0.01, 2.4).length); });
+    const narrow = s.parts.filter((p) => { const b = obb(p); return b.h < RULES.corridorWidth - 1e-6 && b.w > 2.4 && !s.parts.some((q) => q !== p && sharedEdges(p, q, 0.01, 2.4).length); });
     if (narrow.length) E('corridor-width', `${s.id} (${s.name}) is ${round(Math.min(...widths), 2)} m wide in places; shared routes need ${RULES.corridorWidth} m`, where);
   }
 
@@ -857,7 +994,7 @@ function validateFloor(fl, model, E, W, metrics, ctx) {
     if (needExits >= 2 && doors.length >= 2) {
       let far = 0;
       for (let i = 0; i < doors.length; i++) for (let j = i + 1; j < doors.length; j++) far = Math.max(far, dist(doors[i].c, doors[j].c));
-      const dg = Math.hypot(s.bbox.w, s.bbox.h);
+      const dg = s.parts.every((q) => isOrtho(q)) ? Math.hypot(s.bbox.w, s.bbox.h) : diameter(s.parts); // the room's own diagonal when it stands at an angle
       if (far < dg * RULES.exitSeparation - 0.05) E('exit-separation', `${s.name} (${s.id}): its exits are ${round(far, 1)} m apart; they must be at least a third of the room's diagonal apart (${round(dg * RULES.exitSeparation, 1)} m)`, where);
       const width = doors.reduce((a, d) => a + d.w, 0), needW = occ * RULES.exitWidthPerPerson;
       if (width < needW - 1e-6) E('exit-width', `${s.name} (${s.id}): ${round(width, 2)} m of exit doors for ${occ} people; it needs ${round(needW, 2)} m (5.1 mm each)`, where);
@@ -935,7 +1072,11 @@ function validateFloor(fl, model, E, W, metrics, ctx) {
   const loudUnitRooms = fl.units.flatMap((p) => p.unit.rooms.filter((r) => r.loud > 0).map((r) => ({ poly: r.poly, home: p.key, name: `the ${r.name.toLowerCase()} of ${p.label}`, loud: r.loud, buffer: r.buffer })));
   const touch = (a, b) => sharedEdges(a, b, 0.35, 0.3).length > 0;
   for (const sl of sleepers) {
-    for (const l of lifts) if (touch(sl.poly, l.poly)) E('bedroom-lift', `${sl.label} shares a wall with lift ${l.id}`, where);
+    for (const l of lifts) if (touch(sl.poly, l.poly)) {
+      const note = sl.buffer || l.buffer;
+      if (note) ctx.sound.push({ kind: 'wall', floor: fl.id, sleep: sl.label, loud: `lift ${l.id}`, note });
+      else E('bedroom-lift', `${sl.label} shares a wall with lift ${l.id}; move one of them, put a buffer room between, or declare the wall build-up with buffer: '...' on the bedroom or on the lift core`, where);
+    }
     const hits = [
       ...loudSpaces.filter((v) => 'space:' + v.id !== sl.home && v.parts.some((part) => touch(sl.poly, part))).map((v) => ({ name: v.name + (v.loudBecause ? ` (the ${v.loudBecause})` : ''), loud: v.loud, buffer: v.buffer, venue: !!v.T.venue })),
       ...loudUnitRooms.filter((v) => v.home !== sl.home && touch(sl.poly, v.poly)),
@@ -978,8 +1119,11 @@ function validateFloor(fl, model, E, W, metrics, ctx) {
     }
   }
   if (fl.furniture.length && fl.spaces.some((s) => s.walk)) {
-    const rooms = fl.spaces.filter((s) => s.cat !== 'void' && !s.outdoor).map((s) => ({ id: s.id, parts: s.parts, name: s.name }));
-    const seeds = fl.spaces.filter((s) => s.walk && !s.outdoor).flatMap((s) => s.parts.map((p) => centroid(p)));
+    // the walk starts in the circulation, on walkable roof gardens and courts, and just inside every door from outside:
+    // a pavilion on a roof, or a shop with only a street door, is entered from there
+    const rooms = fl.spaces.filter((s) => s.cat !== 'void' && (!s.outdoor || s.walk)).map((s) => ({ id: s.id, parts: s.parts, name: s.name }));
+    const seeds = fl.spaces.filter((s) => s.walk).flatMap((s) => s.parts.map((p) => centroid(p)));
+    for (const d of fl.doors) if (d.b === 'out' || d.a === 'out') { const sp = spaceById.get(d.a === 'out' ? d.b : d.a); if (!sp) continue; for (const sg of [-1, 1]) { const q = [d.c[0] + d.n[0] * 0.5 * sg, d.c[1] + d.n[1] * 0.5 * sg]; if (sp.parts.some((p) => pointInPoly(q, p))) seeds.push(q); } }
     const res = seeds.length ? walkLevel({ rooms, walls: fl.walls, doors: fl.doors, windows: [], furniture: fl.furniture.filter((it) => spaceById.get(it.room) && !spaceById.get(it.room).outdoor) }, { clear: RULES.walkAccessible, step: 0.15, seeds }) : null;
     if (res) {
       const blockedRooms = res.blockedRooms.filter((id) => doorsOf(id).length && spaceById.get(id).cat === 'commons');
@@ -1062,6 +1206,18 @@ export function liftsRequired({ householdsAbove, topHeight, storeys }) {
   return n;
 }
 
+/** The vote recorded on a floor state: { ok, year, by, tally: { for, against, abstain } | null, text }. */
+export function voteOf(st) {
+  const year = Number(st.voted), ok = Number.isFinite(year) && year > 1900 && year < 3000;
+  let tally = null;
+  const t = st.tally;
+  if (Array.isArray(t)) tally = { for: t[0], against: t[1] ?? 0, abstain: t[2] ?? 0 };
+  else if (t && typeof t === 'object') tally = { for: t.for ?? t.yes ?? 0, against: t.against ?? t.no ?? 0, abstain: t.abstain ?? 0 };
+  else if (typeof t === 'string') tally = { text: t };
+  const tt = !tally ? '' : tally.text ? tally.text : `${tally.for} to ${tally.against}${tally.abstain ? `, ${tally.abstain} not voting` : ''}`;
+  return { ok, year: ok ? year : null, by: st.by || null, tally, text: ok ? `Voted in ${year}${st.by ? ` by ${st.by}` : ''}${tt ? ` (${tt})` : ''}` : '' };
+}
+
 const COMPASS = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'];
 /** The compass direction a plan vector points, given building.north (degrees clockwise from up the sheet). */
 export function compassOf(v, north = 0) {
@@ -1121,17 +1277,20 @@ export function validateBuilding(b, opts = {}) {
   metrics.sightlines = [...ctx.sightlines, ...Object.entries(metrics.units).flatMap(([id, m]) => (m.sightlines || []).map((s) => ({ unit: id, ...s, rays: undefined, blocked: undefined })))];
   metrics.galleryWindows = ctx.galleryWindows;
 
-  // ---- homes on several levels must be stacked: each part over the one below, on consecutive levels
+  // ---- homes on several levels must be stacked: each part over the one below, on consecutive levels, counted from the level the front
+  // door is on (unit.entryLevel: 0 for a maisonette entered at the bottom; 1 for a home entered from a deck with rooms a flight down)
   for (const l of model.levels) for (const p of l.floor.units) {
     if (p.base.nLevels < 2) continue;
-    if (p.part === 0) {
-      for (let k = 1; k < p.base.nLevels; k++) {
-        const up = model.levels.find((q) => q.level === l.level + k);
-        if (!up || !up.floor.units.some((q) => q.key === p.key && q.part === k)) E('duplex-stack', `${p.label} on level ${l.level}: level ${k} of unit ${p.base.id} is not placed directly above it on level ${l.level + k} (place('${p.base.id}', { at: [${p.at}], part: ${k} }) with the same at, rot and mirror)`, `floor ${l.floor.id}`);
+    const e = p.base.entryLevel;
+    if (p.isEntry) {
+      for (let k = 0; k < p.base.nLevels; k++) {
+        if (k === e) continue;
+        const up = model.levels.find((q) => q.level === l.level + k - e);
+        if (!up || !up.floor.units.some((q) => q.key === p.key && q.part === k)) E('duplex-stack', `${p.label} on level ${l.level}: level ${k} of unit ${p.base.id} is not placed directly ${k > e ? 'above' : 'below'} it on level ${l.level + k - e} (place('${p.base.id}', { at: [${p.at}], part: ${k} }) with the same at, rot and mirror)`, `floor ${l.floor.id}`);
       }
     } else {
-      const down = model.levels.find((q) => q.level === l.level - p.part);
-      if (!down || !down.floor.units.some((q) => q.key === p.key && q.part === 0)) E('duplex-stack', `${p.label} on level ${l.level} is level ${p.part} of unit ${p.base.id} with no entry level beneath it on level ${l.level - p.part}`, `floor ${l.floor.id}`);
+      const home = model.levels.find((q) => q.level === l.level - p.part + e);
+      if (!home || !home.floor.units.some((q) => q.key === p.key && q.isEntry)) E('duplex-stack', `${p.label} on level ${l.level} is level ${p.part} of unit ${p.base.id} with no entry level ${p.part > e ? 'beneath' : 'above'} it on level ${l.level - p.part + e}`, `floor ${l.floor.id}`);
     }
   }
 
@@ -1181,8 +1340,108 @@ export function validateBuilding(b, opts = {}) {
     if (Math.abs(dev) > RULES.commonsTol + 1e-9) E('commons-area', `shared commons are ${round(sch.perHousehold.commons)} m2 per household (${round(sch.total.commons)} m2 over ${sch.households} households); the rule is ${COMMONS_TARGET} m2 +/- 2% (${dev > 0 ? '+' : ''}${round(dev * 100, 2)}%)`);
   } else E('no-households', 'no dwelling units are placed on any floor');
 
+  // ---- a state that redraws a floor's rooms keeps the floor's area: the budgets are those of the floor type
+  for (const fl of model.floors) for (const st of fl.states.filter((q) => Array.isArray(q.spaces))) {
+    const v = floorView(model, fl.id, { state: st.id });
+    const whereS = `floor ${fl.id}, state ${st.id}`;
+    for (const i of v.stateIssues || []) E(i.rule || 'schema', i.msg, whereS);
+    const sum = (f, cat) => f.spaces.filter((q) => q.cat === cat).reduce((a, q) => a + q.area, 0);
+    for (const cat of ['commons', 'circulation']) { const a0 = sum(fl, cat), a1 = sum(v, cat); if (Math.abs(a1 - a0) > 1) E('state-area', `the state "${st.name || st.id}" draws ${round(a1)} m2 of ${cat} where the floor type has ${round(a0)} m2; a re-fit may move walls but not change what the floor counts for`, whereS); }
+    for (let i = 0; i < v.spaces.length; i++) for (let j = i + 1; j < v.spaces.length; j++) { let ov = 0; for (const a of v.spaces[i].parts) for (const c of v.spaces[j].parts) if (polysOverlap(a, c, 0.01)) ov += overlapArea(a, c); if (ov > 0) E('space-overlap', `space ${v.spaces[i].id} and space ${v.spaces[j].id} overlap by ${round(ov, 2)} m2`, whereS); }
+  }
+
+  // ---- the plan as a figure: no floor, roof or ground plan may draw the banned symbol (symbol.js; docs/homes/massing-study.md)
+  metrics.symbols = [];
+  {
+    const seenSil = new Map();
+    for (const fl of model.floors.slice().sort((p, q) => p.from - q.from)) {
+      const sil = floorSilhouette(fl), key = JSON.stringify([sil.polys, sil.holes]);
+      let r = seenSil.get(key);
+      if (!r) { r = { test: symbolTest(sil.polys, sil.holes), floors: [] }; seenSil.set(key, r); }
+      r.floors.push(fl);
+    }
+    for (const { test: tt, floors: fls } of seenSil.values()) {
+      const what = fls.map((f) => `${f.name}${f.roof ? ' (the roof)' : f.levelList.includes(0) ? ' (the ground floor)' : ''}`);
+      metrics.symbols.push({ floors: fls.map((f) => f.id), rot4: round(tt.rot[4], 2), rot3: round(tt.rot[3], 2), rot2: round(tt.rot[2], 2), mirror: round(tt.mirror, 2), arms: tt.arms, banned: tt.banned, flags: tt.flags });
+      const nums = `turned 90 degrees it matches itself ${Math.round(tt.rot[4] * 100)}%, turned 120 degrees ${Math.round(tt.rot[3] * 100)}%, its best mirror image only ${Math.round(tt.mirror * 100)}%, ${tt.arms} arms`;
+      const whereS = `floor ${fls[0].id}`;
+      if (tt.banned) E('plan-symbol', `the outline of ${names(what, 3)} is a banned figure: four arms hooked in one rotational sense (${nums}). Seen from the air and on every sign it reads as a swastika. Give the plan a mirror axis (arms on the centre lines, or handed in pairs), or fewer than four arms`, whereS);
+      else for (const fg of tt.flags) W('plan-symbol', `the outline of ${names(what, 3)} is ${fg} (${nums}); look at it as a symbol before building it`, whereS);
+    }
+  }
+
+  // ---- the two kinds of shared space (tiers.js; HOMES_SPEC.md "Two kinds of shared space")
+  const tiers = tierReport(model);
+  const tiered = tiers.declared;
+  metrics.tiers = { declared: tiers.declared, complete: tiers.complete, residentsArea: round(tiers.area.residents), openArea: round(tiers.area.open), undeclaredArea: round(tiers.area.undeclared),
+    residentsPerHousehold: tiers.perHousehold ? round(tiers.perHousehold.residents) : null, openPerHousehold: tiers.perHousehold ? round(tiers.perHousehold.open) : null,
+    split: tiers.split ? { residents: round(tiers.split.residents, 3), open: round(tiers.split.open, 3) } : null, venues: tiers.summary.venues, neighbours: tiers.summary.neighbours, summary: tiers.summary.line,
+    open: tiers.open.map((v) => ({ venue: v.service || v.use, level: v.level, label: v.label, rooms: v.rooms.map((r) => r.id), people: Math.round(v.people), walkMinutes: v.walkMinutes, drawn: round(v.drawn), required: round(v.required), ratio: round(v.ratio, 2),
+      visitsDay: round(v.visitsDay, 1), peakVisits: round(v.peakVisits, 1), capacity: round(v.capacity, 1), utilAvg: round(v.utilAvg, 3), utilPeak: round(v.utilPeak, 3), status: v.status, average: v.average, peakDay: v.peakDay, verdict: v.verdict, basis: v.basis })),
+    demand: tiers.demand.map((v) => ({ venue: v.service, level: v.level, label: v.label, holds: v.holds, count: v.count, rooms: v.rooms.map((r) => r.id), drawn: round(v.drawn), standard: round(v.standard), ratio: round(v.ratio, 2), catchment: Math.round(v.catchment) })),
+    abundance: tiers.abundance.map((v) => ({ venue: v.id, name: v.name, family: v.family, capacity: v.capacity, holds: v.holds, rooms: v.rooms.map((r) => r.id), drawn: round(v.drawn), standard: v.standard, ratio: round(v.ratio, 2), source: v.source ? v.source.url : null, basis: v.basis })),
+    demandArea: round(tiers.area.demand || 0), abundanceArea: round(tiers.area.abundance || 0), legacyArea: round(tiers.area.legacy || 0) };
+  if (tiered) {
+    const byFloorA = new Map();
+    for (const q of tiers.missing) (byFloorA.get(q.floor) || byFloorA.set(q.floor, []).get(q.floor)).push(q.name);
+    for (const [fid, list] of byFloorA) E('no-access', `${list.length} shared room${list.length > 1 ? 's do' : ' does'} not say which kind of shared space ${list.length > 1 ? 'they are' : 'it is'} (${names(list)}): add access: 'residents' (private to the people who live here, re-fitted by their vote) or access: 'open' (a local venue neighbours come to) to the space or its floor`, `floor ${fid}`);
+    for (const q of tiers.invalid) E('no-access', `${q.name} (${q.id}): access: '${q.access}' is not one of ${ACCESS.map((a) => `'${a}'`).join(' | ')}`, `floor ${q.floor}`);
+    for (const q of tiers.errors) E('open-catchment', q.msg, `floor ${q.floor}`);
+    // phase H6 (abundance.js): demand venues are whole standard venues of the block's list; long-tail venues match the catalogue
+    for (const q of tiers.findings) (q.level === 'error' ? E : W)(q.rule, q.msg, q.floor ? `floor ${q.floor}` : `building ${model.id}`);
+    for (const v of tiers.open) {
+      const whereV = v.rooms.length === 1 ? `floor ${v.rooms[0].floor}` : `building ${model.id}`;
+      const what = `${v.rooms.length > 1 ? `${v.rooms.length} open rooms (${names(v.rooms.map((r) => r.name), 3)})` : `${v.rooms[0].name} (${v.rooms[0].id})`}: ${round(v.drawn)} m2 drawn as an open ${v.label.toLowerCase()} for ${Math.round(v.people).toLocaleString('en-US')} people${v.minutes ? ` within ${v.minutes} minutes` : ''}`;
+      const use = `about ${round(v.visitsDay, v.visitsDay < 10 ? 1 : 0)} ${v.unit} on an average day and ${round(v.peakVisits, v.peakVisits < 10 ? 1 : 0)} on a peak day, against a comfortable capacity of ${round(v.capacity, v.capacity < 10 ? 1 : 0)} (${Math.round(v.utilAvg * 100)}% and ${Math.round(v.utilPeak * 100)}%: ${v.status})`;
+      if (v.overCatchment) W('open-catchment', `${v.rooms[0].name} (${v.rooms[0].id}) says it serves ${Math.round(v.people).toLocaleString('en-US')} people within ${v.walkMinutes} minutes' walk, but only about ${roundPeople(v.overCatchment).toLocaleString('en-US')} live that near at the city's density`, whereV);
+      if (v.verdict === 'fits') continue;
+      if (v.why) { (metrics.tiers.waived = metrics.tiers.waived || []).push({ rooms: v.rooms.map((r) => r.id), ratio: round(v.ratio, 2), why: v.why }); continue; }
+      if (v.verdict === 'undersubscribed') W('open-undersubscribed', `${what}; ${use}. Busy but comfortable would be ${round(v.required)} m2 (the band is ${round(v.band[0])} to ${round(v.band[1])} m2): it is ${round(v.ratio, 2)} times that, and would take about ${roundPeople(v.fillsAt ?? 0).toLocaleString('en-US')} people to fill. Serve a wider catchment, make it smaller, or say why with programmeWhy`, whereV);
+      else (v.status === 'turned-away' ? E : W)('programme-undersized', `${what}; ${use}. Busy but comfortable needs ${round(v.required)} m2 (the band is ${round(v.band[0])} to ${round(v.band[1])} m2): it is ${round(v.ratio, 2)} times that. Make it larger, or declare the smaller catchment it really serves`, whereV);
+    }
+    // can a neighbour reach every open room from the street without passing front doors?
+    for (const q of openThroughHomes(model)) E('open-through-homes', q.msg, `floor ${q.floor}`);
+  } else if (!model.civic && sch.households && tiers.missing.length) {
+    W('no-access', `no shared room says which kind of shared space it is (${tiers.missing.length} rooms). HOMES_SPEC.md, "Two kinds of shared space": every shared room is either access: 'residents' (private to the people who live here, sized for them at the high scenario and re-fitted by their vote) or access: 'open' (a local venue with a declared catchment). Until they say, the rooms are judged against the residents alone`);
+  }
+
+  // ---- space programming: does each shared room fit the people it serves? (programme.js; SCHEMA.md "Space programming")
+  // In a building that declares the two tiers this is the residents' tier: their rooms at the HIGH scenario against need itself.
+  const prog = tiered ? tiers.residents : programmeReport(model);
+  metrics.programme = { scenario: prog.scenario, tier: tiered ? 'residents' : null, generosity: round(prog.generosity, 2), totals: Object.fromEntries(Object.entries(prog.totals).map(([k, v]) => [k, typeof v === 'number' ? round(v, 2) : v])), undeclared: prog.undeclared.length, waived: [],
+    groups: prog.groups.map((g) => ({ use: g.use, label: g.label, serves: g.serves, users: g.users, unit: g.unit, required: round(g.required), balanced: round(g.balanced), drawn: round(g.drawn), ratio: round(g.ratio, 2), verdict: g.verdict, rooms: g.rooms.length, times: g.times, fillsAt: g.fillsAt })),
+    linked: prog.linked.map((l) => ({ rule: l.rule, floor: l.floor, need: round(l.need), have: round(l.have), ratio: l.ratio == null ? null : round(l.ratio, 2), verdict: l.verdict })) };
+  const byFloorU = new Map();
+  for (const u of prog.undeclared) (byFloorU.get(u.floor) || byFloorU.set(u.floor, []).get(u.floor)).push(u.name);
+  for (const [fid, list] of byFloorU) W('no-population', `${list.length} shared room${list.length > 1 ? 's do' : ' does'} not say who ${list.length > 1 ? 'they serve' : 'it serves'} (${names(list)}): add serves: 'floor' | 'neighbourhood' | 'building' | 'public' (or { catchment, households }) to the space, the floor or the building, so its size can be checked against the people`, `floor ${fid}`);
+  for (const g of prog.groups) {
+    if (!g.declared || g.verdict === 'fits') continue;
+    const big = g.ratio > 1, far = g.ratio > COMFORT.error.value || g.ratio < 1 / COMFORT.error.value;
+    const whereG = g.rooms.length === 1 ? `floor ${g.rooms[0].floor}` : `building ${model.id}`;
+    const what = `${g.rooms.length > 1 ? `${g.rooms.length} rooms (${names(g.rooms.map((r) => r.name), 3)})` : `${g.rooms[0].name} (${g.rooms[0].id})`}: ${round(g.drawn)} m2 drawn as ${g.label.toLowerCase()} for ${g.serves}`;
+    const basis = g.absolute || g.lowerOnly ? `the standard asks for ${round(g.required)} m2 (${round(g.users, 1)} ${g.unit})` : `about ${g.users} ${g.unit} at the peak hour need ${round(g.required)} m2; at the building's generosity of ${round(prog.generosity, 1)}x that is ${round(g.balanced)} m2`;
+    const msg = `${what}; ${basis}. It is ${round(g.ratio, 2)} times its share${big ? `; it would take about ${g.fillsAt?.toLocaleString('en-US') ?? 'many more'} people to use it at that rate` : ''}`;
+    if (g.why) { metrics.programme.waived.push({ use: g.use, rooms: g.rooms.map((r) => r.id), ratio: round(g.ratio, 2), why: g.why }); continue; }
+    if (tiered && big) {
+      // a residents' room is sized for the residents at the high scenario with the comfort band, no bigger
+      W('residents-oversized', `${what}, as a residents' room; at the high scenario about ${g.users} ${g.unit} need ${round(g.required)} m2 (the band is ${round(g.required * COMFORT.under.value)} to ${round(g.required * COMFORT.over.value)} m2): it is ${round(g.ratio, 2)} times its need${g.fillsAt ? `, and would take about ${roundPeople(g.fillsAt).toLocaleString('en-US')} residents to fill` : ''}. Make it smaller, open it to the neighbourhood (access: 'open' with a catchment), or say why with programmeWhy`, whereG);
+      continue;
+    }
+    (far ? E : W)(big ? 'programme-oversized' : 'programme-undersized', msg, whereG);
+  }
+  const whyOf = (fid) => { const f = model.floors.find((q) => q.id === fid); return (f && f.spec.programmeWhy) || b.programmeWhy || null; };
+  for (const l of prog.linked) {
+    if (l.verdict === 'fits' || (l.lowerOnly && l.ratio >= COMFORT.under.value)) continue;
+    const why = whyOf(l.floor);
+    if (why) { metrics.programme.waived.push({ rule: l.rule, floor: l.floor, ratio: l.ratio == null ? null : round(l.ratio, 2), why }); continue; }
+    const L = linkedRatios[l.rule];
+    const have = l.haveRooms.length ? `${round(l.have)} m2 is drawn (${names(l.haveRooms, 3)})` : 'none is drawn on this floor';
+    const detail = l.rule === 'changing' ? `${l.places} changing places, ${round(l.need)} m2` : l.rule === 'kitchen' ? `${round(l.need)} m2 of kitchen for ${l.seats} seats` : l.rule === 'foyer' ? `${round(l.need)} m2 of foyer, bar and cafe for ${Math.round(l.seats)} seats` : `${round(l.need)} m2 of store`;
+    W('linked-ratio', `${L.label}: ${names(l.of, 3)} ask${l.of.length === 1 ? 's' : ''} for ${detail}; ${have} (${l.ratio == null ? 'no ratio' : round(l.ratio, 2) + ' times'}). ${L.formula}`, l.floor === 'building' ? `building ${model.id}` : `floor ${l.floor}`);
+  }
+
   // ---- lifts: the count is passenger lifts; goods and robot lifts are listed separately (lead's ruling 4)
-  const householdsAbove = above.reduce((s, l) => s + l.floor.units.filter((p) => p.part === 0).reduce((a, p) => a + p.base.households, 0), 0);
+  const householdsAbove = above.reduce((s, l) => s + l.floor.units.filter((p) => p.isEntry).reduce((a, p) => a + p.base.households, 0), 0);
   const carsOf = (f, use) => f.cores.filter((c) => c.kind === 'lift' && c.use === use).reduce((s, c) => s + c.cars, 0);
   const served = dwellingLevels.length ? dwellingLevels : model.levels.filter((l) => l.level > 0 && !l.floor.roof);
   const minCars = (use) => (served.length ? Math.min(...served.map((l) => carsOf(l.floor, use))) : 0);
@@ -1192,11 +1451,12 @@ export function validateBuilding(b, opts = {}) {
   if (cars < need) E('lift-count', `${cars} passenger lift car${cars === 1 ? '' : 's'} reach${cars === 1 ? 'es' : ''} the ${model.civic ? 'upper' : 'dwelling'} floors${goods + robots ? ` (the ${goods + robots} goods or robot car${goods + robots > 1 ? 's are' : ' is'} not counted)` : ''}; the rule of thumb asks for ${need} (${householdsAbove} households above ground, top dwelling floor at ${round(topDwelling, 1)} m, ${lv.length} storeys)`);
   const liftCores = [...new Map(model.floors.flatMap((f) => f.cores.filter((c) => c.kind === 'lift')).map((c) => [c.id, c])).values()];
   const fits = (c) => {
-    const per = c.bbox.w >= c.bbox.h ? [c.bbox.w / c.cars, c.bbox.h] : [c.bbox.w, c.bbox.h / c.cars];
+    const ob = obb(c.poly); // the shaft's own rectangle: a lift core may stand at an angle
+    const per = [ob.w / c.cars, ob.h];
     const [cw, cd] = c.car;
     return (per[0] >= cw + 0.5 - 1e-6 && per[1] >= cd + 0.4 - 1e-6) || (per[1] >= cw + 0.5 - 1e-6 && per[0] >= cd + 0.4 - 1e-6);
   };
-  for (const c of liftCores) if (!fits(c)) W('lift-shaft', `lift ${c.id}: a ${c.carName} car (${c.car[0]} x ${c.car[1]} m inside) needs a shaft about ${round(c.car[0] + 0.5, 1)} x ${round(c.car[1] + 0.4, 1)} m per car; ${round(c.bbox.w, 2)} x ${round(c.bbox.h, 2)} m is drawn for ${c.cars}`);
+  for (const c of liftCores) if (!fits(c)) W('lift-shaft', `lift ${c.id}: a ${c.carName} car (${c.car[0]} x ${c.car[1]} m inside) needs a shaft about ${round(c.car[0] + 0.5, 1)} x ${round(c.car[1] + 0.4, 1)} m per car; ${round(obb(c.poly).w, 2)} x ${round(obb(c.poly).h, 2)} m is drawn for ${c.cars}`);
   const pax = liftCores.filter((c) => c.use === 'passenger');
   const accessibleAbove = above.some((l) => l.floor.units.some((p) => p.base.accessible || p.base.rooms.some((r) => r.accessible)));
   const careBuilding = !!b.care || model.floors.some((f) => f.spaces.some((s) => s.type === 'care') || f.furniture.some((it) => it.kind === 'bed.hospital')) || [...model.units.values()].some((u) => u.furniture.some((it) => it.kind === 'bed.hospital'));
@@ -1211,48 +1471,56 @@ export function validateBuilding(b, opts = {}) {
   // ---- daily destinations within reach of every front door (the brief's ~60 m, lift ride not counted)
   metrics.destinations = [];
   for (const dst of model.destinations) {
-    const dfl = model.floors.find((f) => f.id === dst.floor) || model.floors.find((f) => f.spaces.some((s) => s.id === dst.space));
-    const dsp = dfl && dfl.spaces.find((s) => s.id === dst.space);
-    if (!dsp) { E('destination', `destination ${dst.id || dst.space}: no space "${dst.space}"${dst.floor ? ` on floor "${dst.floor}"` : ''}`); continue; }
-    const gd = ctx.grids.get(dfl.id).g;
-    // seeds: the destination's doors onto circulation; a door from another room counts through that room's own doors
-    const ddoors = dfl.doors.filter((d) => (d.a === dsp.id || d.b === dsp.id));
-    const seeds = [];
-    for (const d of ddoors) {
-      const other = d.a === dsp.id ? d.b : d.a;
-      const osp = dfl.spaces.find((q) => q.id === other);
-      if (osp && osp.walk) seeds.push([d.c, 0]);
-      else if (osp) for (const d2 of dfl.doors.filter((q) => q !== d && (q.a === other || q.b === other))) { const o2 = dfl.spaces.find((q) => q.id === (d2.a === other ? d2.b : d2.a)); if (o2 && o2.walk) seeds.push([d2.c, dist(d.c, d2.c)]); }
+    // one space, or the nearest of several: space: 'bath' | ['bath-east', 'bath-west'] (spaces: [...] is the same); each may be on its own floor
+    const ids = [dst.spaces ?? dst.space].flat().filter(Boolean);
+    const alts = [];
+    for (const id of ids) {
+      const dfl = (typeof dst.floor === 'string' && model.floors.find((f) => f.id === dst.floor && f.spaces.some((s) => s.id === id))) || model.floors.find((f) => f.spaces.some((s) => s.id === id));
+      const dsp = dfl && dfl.spaces.find((s) => s.id === id);
+      if (!dsp) { E('destination', `destination ${dst.id || id}: no space "${id}"${typeof dst.floor === 'string' ? ` on floor "${dst.floor}"` : ''}`); continue; }
+      const gd = ctx.grids.get(dfl.id).g;
+      // seeds: the destination's doors onto circulation; a door from another room counts through that room's own doors
+      const ddoors = dfl.doors.filter((d) => (d.a === dsp.id || d.b === dsp.id));
+      const seeds = [];
+      for (const d of ddoors) {
+        const other = d.a === dsp.id ? d.b : d.a;
+        const osp = dfl.spaces.find((q) => q.id === other);
+        if (osp && osp.walk) seeds.push([d.c, 0]);
+        else if (osp) for (const d2 of dfl.doors.filter((q) => q !== d && (q.a === other || q.b === other))) { const o2 = dfl.spaces.find((q) => q.id === (d2.a === other ? d2.b : d2.a)); if (o2 && o2.walk) seeds.push([d2.c, dist(d.c, d2.c)]); }
+      }
+      if (!ddoors.length) for (const p of dsp.parts) seeds.push([centroid(p), 0]);
+      alts.push({ dfl, dsp, gd, toDest: gd.field(seeds.map((q) => q[0]), seeds.map((q) => q[1])) });
     }
-    if (!ddoors.length) for (const p of dsp.parts) seeds.push([centroid(p), 0]);
-    const toDest = gd.field(seeds.map((q) => q[0]), seeds.map((q) => q[1]));
+    if (!alts.length) continue;
+    const dname = dst.name || (alts.length > 1 ? `the nearest of ${names(alts.map((q) => q.dsp.name))}` : alts[0].dsp.name);
     const max = dst.max ?? RULES.destination;
     let worst = 0, worstWho = '', unreachable = 0;
     for (const fl of model.floors) {
       if (!fl.units.length) continue;
       const g = ctx.grids.get(fl.id).g;
-      const liftsHere = fl.cores.filter((c) => c.kind === 'lift' && c.use === 'passenger' && dfl.cores.some((q) => q.id === c.id));
-      const liftMaps = liftsHere.map((c) => {
+      const routes = alts.map(({ dfl, gd, toDest }) => ({ dfl, toDest, liftMaps: fl.cores.filter((c) => c.kind === 'lift' && c.use === 'passenger' && dfl.cores.some((q) => q.id === c.id)).map((c) => {
         // from the lift on the destination floor to the destination: the smallest value of toDest among the cells at the lift door
         const thereF = gd.coreField(dfl.cores.find((q) => q.id === c.id));
         let there = Infinity;
         for (let q = 0; q < thereF.length; q++) if (thereF[q] < gd.step && toDest[q] < there) there = toDest[q];
         return { c, here: g.coreField(c), there };
-      });
+      }) }));
       for (const p of fl.units) for (const d of p.unit.doors.filter((q) => q.b === 'out' && !q.escape)) {
         const n = outwardOf(d, p.outline);
         const k = g.cellNear([d.c[0] + n[0] * 0.35, d.c[1] + n[1] * 0.35]);
         if (k < 0) continue;
         let best = Infinity;
-        if (fl === dfl) best = toDest[k];
-        for (const lm of liftMaps) best = Math.min(best, lm.here[k] + lm.there);
+        for (const rt of routes) {
+          if (fl === rt.dfl) best = Math.min(best, rt.toDest[k]);
+          for (const lm of rt.liftMaps) best = Math.min(best, lm.here[k] + lm.there);
+        }
         if (!isFinite(best)) { unreachable++; continue; }
         if (best > worst) { worst = best; worstWho = `${p.label} (${fl.name})`; }
       }
     }
-    metrics.destinations.push({ id: dst.id || dst.space, name: dst.name || dsp.name, worst: round(worst, 1), from: worstWho, max, unreachable });
-    if (unreachable) W('destination', `${dst.name || dsp.name}: ${unreachable} front door${unreachable > 1 ? 's have' : ' has'} no covered route to it by corridor and passenger lift`);
-    if (worst > max + 0.05) (dst.require === false ? W : E)('destination', `${dst.name || dsp.name} is ${round(worst, 1)} m on foot from the front door of ${worstWho} (corridor to the lift, then lift to its door; the ride is not counted); the brief asks for daily destinations within about ${max} m`);
+    metrics.destinations.push({ id: dst.id || ids.join('|'), name: dname, worst: round(worst, 1), from: worstWho, max, unreachable, nearestOf: alts.length });
+    if (unreachable) W('destination', `${dname}: ${unreachable} front door${unreachable > 1 ? 's have' : ' has'} no covered route to it by corridor and passenger lift`);
+    if (worst > max + 0.05) (dst.require === false ? W : E)('destination', `${dname} is ${round(worst, 1)} m on foot from the front door of ${worstWho} (corridor to the lift, then lift to its door; the ride is not counted); the brief asks for daily destinations within about ${max} m`);
   }
   // somewhere to sit along the way, where the building is for people who need it
   if (b.seats || [...model.units.values()].some((u) => u.accessible)) {
@@ -1280,9 +1548,9 @@ export function validateBuilding(b, opts = {}) {
   }
   metrics.coveredOutdoor = round(coveredOutdoor);
   // which way each home's outdoor room faces
-  metrics.terraces = {};
+  metrics.terraces = {}; metrics.terraceBearings = {};
   for (const fl of model.floors) for (const p of fl.units) {
-    const faces = new Set();
+    const faces = new Set(), bearings = [];
     for (const r of p.unit.rooms.filter((q) => q.outdoor)) for (let i = 0; i < r.poly.length; i++) {
       const a = r.poly[i], c = r.poly[(i + 1) % r.poly.length], len = dist(a, c);
       if (len < 1) continue;
@@ -1292,12 +1560,49 @@ export function validateBuilding(b, opts = {}) {
       // an open side: beyond the home's outline, and either off the plate or onto open-air space (not a party wall)
       const q = [m[0] + n[0] * 0.3, m[1] + n[1] * 0.3];
       if (pointInPoly(q, p.outline, { strict: true })) continue;
-      const off = !fl.plate.some((pl) => pointInPoly(q, pl, { strict: true })) || fl.spaces.some((sp) => (sp.outdoor || sp.cat === 'void') && sp.parts.some((pp) => pointInPoly(q, pp, { strict: true })));
-      if (off) faces.add(compassOf(n, model.north).name);
+      const off = !fl.plate.some((pl) => pointInPoly(q, pl, { strict: true })) || fl.spaces.some((sp) => (sp.outdoor || sp.cat === 'void' || sp.open) && sp.parts.some((pp) => pointInPoly(q, pp, { strict: true })));
+      if (off) { const cp = compassOf(n, model.north); faces.add(cp.name); bearings.push(round(cp.bearing, 1)); }
     }
     if (faces.size) {
       metrics.terraces[`${fl.id}:${p.label}`] = [...faces];
-      if (sun.latitude > 23.5 && [...faces].every((f) => f.startsWith('north')) && p.part === 0) W('terrace-north', `${p.label}: its outdoor room faces ${[...faces].join(' and ')} only, so it gets no direct sun for most of the year`, `floor ${fl.id}`);
+      // the true bearing of every open side (degrees clockwise from north), so a home turned 16 degrees is judged by where its wall really looks
+      metrics.terraceBearings[`${fl.id}:${p.label}`] = [...new Set(bearings)];
+      const northOnly = bearings.every((bg) => Math.min(bg, 360 - bg) < RULES.terraceNorth);
+      if (sun.latitude > 23.5 && northOnly && p.isEntry) W('terrace-north', `${p.label}: its outdoor room faces ${[...faces].join(' and ')} only (${[...new Set(bearings)].map((bg) => Math.round(bg) + ' degrees').join(', ')} from north), so it gets no direct sun for most of the year`, `floor ${fl.id}`);
+    }
+  }
+  // ---- step-free homes, level by level: a step-free home is on one level, and its front door is on a floor where a passenger lift
+  // stops and can be reached along the circulation (in a skip-stop section that is a deck floor; the homes a flight up or down are not)
+  metrics.stepFree = { homes: 0, of: sch.households, levels: {} };
+  for (const l of model.levels) {
+    const fl = l.floor, gg = ctx.grids.get(fl.id);
+    const entries = fl.units.filter((p) => p.isEntry);
+    if (!fl.units.length || !gg) continue;
+    const lifts = fl.cores.filter((c) => c.kind === 'lift' && c.use === 'passenger');
+    const row = { homes: entries.length, stepFree: 0, deck: entries.length > 0, liftStops: lifts.length > 0 };
+    for (const p of entries) {
+      let reach = l.level === 0;
+      for (const d of p.unit.doors.filter((q) => q.b === 'out' && !q.escape)) { const n = outwardOf(d, p.outline), k = gg.g.cellNear([d.c[0] + n[0] * 0.35, d.c[1] + n[1] * 0.35]); if (k >= 0 && lifts.some((c) => isFinite(gg.g.coreField(c)[k]))) reach = true; }
+      const ok = p.base.accessible && p.base.nLevels === 1 && reach;
+      if (ok) row.stepFree++;
+      if (p.base.accessible && !reach) E('step-free', `${p.label} is a step-free home, but no passenger lift can be reached from its front door on level ${l.level}: a step-free home belongs on a floor where the lifts stop (in a skip-stop section, a deck floor)`, `floor ${fl.id}`);
+    }
+    metrics.stepFree.levels[l.level] = row;
+    metrics.stepFree.homes += row.stepFree;
+  }
+  // ---- voted states: a floor state the residents voted in (states: [{ id, name, voted: year, by, tally }]). Light checks only.
+  metrics.votes = [];
+  for (const fl of model.floors) for (const st of fl.states) {
+    if (st.voted == null) continue;
+    const whereS = `floor ${fl.id}, state ${st.id}`;
+    const v = voteOf(st);
+    metrics.votes.push({ floor: fl.id, state: st.id, ...v });
+    if (!v.ok) E('schema', `voted: ${JSON.stringify(st.voted)} is not a year; write voted: 2031, by: 'the Makers', tally: { for: 19, against: 5 }`, whereS);
+    // only residents' rooms are theirs to vote on
+    if (tiered) {
+      const ids = Array.isArray(st.spaces) ? null : Object.keys(st.spaces || {});
+      const open = (ids ? fl.spaces.filter((q) => ids.includes(q.id)) : []).filter((q) => q.access === 'open');
+      if (open.length) W('vote-scope', `the voted state "${st.name || st.id}" changes ${names(open.map((q) => q.name))}, which ${open.length > 1 ? 'are open rooms' : 'is an open room'}: the residents' vote re-fits the residents' rooms; an open room serves its catchment`, whereS);
     }
   }
   // play visible from the kitchen, where children live
@@ -1309,7 +1614,7 @@ export function validateBuilding(b, opts = {}) {
     privatePerHousehold: round(sch.perHousehold.private), commonsPerHousehold: round(sch.perHousehold.commons),
     privateOutdoorPerHousehold: round(sch.perHousehold.privateOutdoor), sharedOutdoorPerHousehold: round(sch.perHousehold.sharedOutdoor),
     outdoorPerHousehold: round(sch.perHousehold.outdoor), circulationPerHousehold: round(sch.perHousehold.circulation), openCirculationPerHousehold: round(sch.perHousehold.openCirculation),
-    overheadPerHousehold: round(sch.perHousehold.overhead), grossPerHousehold: round(sch.perHousehold.gia), grossPerPerson: round(sch.perPerson.gia), pvPerHousehold: round(sch.perHousehold.pv),
+    overheadPerHousehold: round(sch.perHousehold.overhead), grossPerHousehold: round(sch.perHousehold.gia), enclosedPerHousehold: round(sch.perHousehold.enclosed), grossPerPerson: round(sch.perPerson.gia), pvPerHousehold: round(sch.perHousehold.pv),
     privatePerPerson: round(sch.total.private / R), commonsPerPerson: round(sch.total.commons / R), outdoorPerPerson: round((sch.total['private-outdoor'] + sch.total['shared-outdoor'] - sch.total.pv) / R),
     netToGross: round(sch.netToGross, 3), grossInternal: round(sch.total.gia), plateArea: round(sch.plateMax),
     circulationArea: round(sch.total.circulation), openCirculationArea: round(sch.total.openCirculation), overheadArea: round(sch.total.overhead + sch.total.unassigned),
@@ -1321,5 +1626,49 @@ export function validateBuilding(b, opts = {}) {
   metrics.maxDoorsPerLanding = metrics.maxDoorsPerLanding ?? 0;
   if (metrics.stairSeparation === Infinity) delete metrics.stairSeparation;
   void H; void TYPES; void opts;
-  return { errors, warnings, metrics, model, sun };
+  return { errors, warnings, metrics, model, sun, tiers };
+}
+
+/**
+ * Open rooms a neighbour cannot reach from the street without passing where people live. A route runs through doors, open sides and
+ * adjoining circulation on each floor, and between floors by stairs and passenger lifts. It may not pass a space that front doors
+ * open onto (a residential landing), a space marked zone: 'home', or a residents' room. Returns [{ floor, id, msg }].
+ */
+export function openThroughHomes(model) {
+  const out = [];
+  const N = (fl, id) => `${fl.id}\u0000${id}`;
+  const adj = new Map(), info = new Map(), blocked = new Map();
+  const link = (a, b) => { (adj.get(a) || adj.set(a, new Set()).get(a)).add(b); (adj.get(b) || adj.set(b, new Set()).get(b)).add(a); };
+  const starts = new Set();
+  for (const fl of model.floors) {
+    const graph = floorGraph(fl);
+    const isGround = fl.levelList.includes(0);
+    const coreIds = new Map(fl.cores.map((c) => [c.id, c]));
+    const node = (id) => { const c = coreIds.get(id); return c ? (c.kind === 'stair' || (c.kind === 'lift' && c.use === 'passenger') ? `core\u0000${c.id}` : null) : N(fl, id); };
+    // spaces front doors open onto
+    const doorSpaces = new Set();
+    for (const p of fl.units) for (const d of p.unit.doors.filter((q) => q.b === 'out')) { const n = outwardOf(d, p.outline); const sp = spaceAt(fl, [d.c[0] + n[0] * 0.35, d.c[1] + n[1] * 0.35]); if (sp) doorSpaces.add(sp.id); }
+    for (const sp of fl.spaces) {
+      info.set(N(fl, sp.id), { fl, sp });
+      const why = doorSpaces.has(sp.id) ? 'front doors open onto it' : sp.zone === 'home' ? 'it is part of a home' : sp.cat === 'commons' && sp.access === 'residents' ? "it is a residents' room" : null;
+      if (why) blocked.set(N(fl, sp.id), why);
+    }
+    for (const [a, set] of graph) for (const b of set) {
+      if (a === 'out' || b === 'out') { const other = a === 'out' ? b : a; const nd = node(other); if (isGround && nd) starts.add(nd); continue; }
+      const na = node(a), nb = node(b);
+      if (na && nb) link(na, nb);
+    }
+  }
+  const flood = (allow) => { const seen = new Map(), q = []; for (const st of starts) if (allow(st)) { seen.set(st, null); q.push(st); } for (let i = 0; i < q.length; i++) for (const nb of adj.get(q[i]) || []) if (!seen.has(nb) && allow(nb)) { seen.set(nb, q[i]); q.push(nb); } return seen; };
+  const strict = flood((nd) => !blocked.has(nd)), loose = flood(() => true);
+  for (const [nd, { fl, sp }] of info) {
+    if (sp.cat !== 'commons' || sp.access !== 'open' || strict.has(nd)) continue;
+    // an open room entered only through another open room is reached when that one is
+    if (!loose.has(nd)) { out.push({ floor: fl.id, id: sp.id, msg: `${sp.name} (${sp.id}) is an open room, but no route was found to it from a street door at ground level (through doors, circulation, stairs and passenger lifts): neighbours cannot get in` }); continue; }
+    const path = [];
+    for (let k = nd; k != null; k = loose.get(k)) path.push(k);
+    const through = path.filter((k) => blocked.has(k) && k !== nd).map((k) => { const q = info.get(k); return `${q.sp.name} on ${q.fl.name} (${blocked.get(k)})`; });
+    out.push({ floor: fl.id, id: sp.id, msg: `${sp.name} (${sp.id}) is an open room, but a neighbour can reach it from the street only by passing ${names([...new Set(through)], 3) || 'where people live'}. Open rooms sit where visitors reach them without passing front doors: the ground floor, a podium, or a club floor with its own lift lobby` });
+  }
+  return out;
 }

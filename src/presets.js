@@ -130,6 +130,9 @@ export const US = {
   // Census release of 2026-11-17 gives 40.5 million one-person households, "30% of all households".
   households: 137.1e6,
   householdsYear: 2026,
+  // One-person households (the Census release of 2026-11-17 below: 40.5 million, "30% of all households").
+  // Read by "Look inside" to choose who lives on a floor (src/plangen/city.js).
+  onePersonHouseholds: 40.5e6,
   householdsSource: {
     label: 'US Census Bureau, Historical Households Tables, Table HH-1 (Current Population Survey, 2026 Annual Social and Economic Supplement)',
     url: 'https://www.census.gov/data/tables/time-series/demo/families/households.html',

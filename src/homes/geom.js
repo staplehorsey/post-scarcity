@@ -262,5 +262,80 @@ export function placementT(outline, { at = [0, 0], rot = 0, mirror = null } = {}
   return compose(translateT(at[0] - b.x0, at[1] - b.y0), m);
 }
 
+// ---------------------------------------------------------------- shapes at any angle
+
+/** True when every edge of the polygon runs along x or y (the happy path the bounding-box helpers assume). */
+export const isOrtho = (p, tol = 1e-6) => p.every((a, i) => { const b = p[(i + 1) % p.length]; return Math.abs(a[0] - b[0]) < tol || Math.abs(a[1] - b[1]) < tol; });
+/** True for a rectangle at any angle: four corners, opposite sides equal, right angles. */
+export function isRectAny(p, tol = 1e-4) {
+  if (p.length !== 4) return false;
+  for (let i = 0; i < 4; i++) {
+    const a = p[i], b = p[(i + 1) % 4], c = p[(i + 2) % 4];
+    const ux = b[0] - a[0], uy = b[1] - a[1], vx = c[0] - b[0], vy = c[1] - b[1];
+    if (Math.abs(ux * vx + uy * vy) > tol * (Math.hypot(ux, uy) * Math.hypot(vx, vy) + 1)) return false;
+  }
+  return true;
+}
+/** Convex hull (Andrew's monotone chain), counter-clockwise in a y-up reading. */
+export function convexHull(points) {
+  const s = points.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  if (s.length < 3) return s;
+  const lo = [], up = [];
+  for (const q of s) { while (lo.length > 1 && cross(lo[lo.length - 2], lo[lo.length - 1], q) <= 0) lo.pop(); lo.push(q); }
+  for (const q of s.reverse()) { while (up.length > 1 && cross(up[up.length - 2], up[up.length - 1], q) <= 0) up.pop(); up.push(q); }
+  return lo.slice(0, -1).concat(up.slice(0, -1));
+}
+/** The greatest distance between two points of a set of polygons (the "overall diagonal" of a plate or a room at any angle). */
+export function diameter(polys) {
+  const h = convexHull(polys.flat());
+  let m = 0;
+  for (let i = 0; i < h.length; i++) for (let j = i + 1; j < h.length; j++) m = Math.max(m, dist(h[i], h[j]));
+  return m;
+}
+/**
+ * The smallest rectangle, at any angle, round a polygon (rotating calipers over the hull edges).
+ * Returns { w, h, angle, c, corners, ux, uy }: w >= h in metres, `angle` of the long side in degrees clockwise on screen
+ * (-90 < angle <= 90), the centre, the four corners and the unit vectors of the long and short sides.
+ * A polygon whose edges all run along x and y gets its ordinary bounding box (angle 0 or 90), so nothing changes for square plans.
+ */
+export function obb(poly) {
+  const mk = (ux, uy) => {
+    let a0 = Infinity, a1 = -Infinity, b0 = Infinity, b1 = -Infinity;
+    for (const [x, y] of poly) { const a = x * ux + y * uy, b = -x * uy + y * ux; if (a < a0) a0 = a; if (a > a1) a1 = a; if (b < b0) b0 = b; if (b > b1) b1 = b; }
+    return { ux, uy, a0, a1, b0, b1, area: (a1 - a0) * (b1 - b0) };
+  };
+  let best = mk(1, 0);
+  if (!isOrtho(poly)) {
+    const h = convexHull(poly);
+    for (let i = 0; i < h.length; i++) {
+      const a = h[i], b = h[(i + 1) % h.length], l = dist(a, b);
+      if (l < 1e-9) continue;
+      const q = mk((b[0] - a[0]) / l, (b[1] - a[1]) / l);
+      if (q.area < best.area - 1e-9) best = q;
+    }
+  }
+  let { ux, uy, a0, a1, b0, b1 } = best;
+  let w = a1 - a0, h = b1 - b0;
+  const P = (a, b) => [a * ux - b * uy, a * uy + b * ux];
+  const corners = [P(a0, b0), P(a1, b0), P(a1, b1), P(a0, b1)], c = P((a0 + a1) / 2, (b0 + b1) / 2);
+  let lx = ux, ly = uy, sx = -uy, sy = ux;
+  if (h > w + 1e-9) { [w, h] = [h, w]; [lx, ly, sx, sy] = [sx, sy, -lx, -ly]; }
+  let angle = (Math.atan2(ly, lx) * 180) / Math.PI;
+  if (angle > 90 + 1e-9) angle -= 180; else if (angle <= -90 + 1e-9) angle += 180;
+  if (Math.abs(angle) < 1e-9) angle = 0;
+  return { w, h, angle, c, corners, ux: [lx, ly], uy: [sx, sy] };
+}
+/** The way a plan vector points as a bearing on the sheet: degrees clockwise from up (0 = up, 90 = right). */
+export const sheetBearing = (v) => (((Math.atan2(v[0], -v[1]) * 180) / Math.PI) % 360 + 360) % 360;
+/** The unit vector of a sheet bearing (degrees clockwise from up). */
+export const bearingVec = (deg) => { const r = (deg * Math.PI) / 180; return [Math.sin(r), -Math.cos(r)]; };
+/** Where two lines meet: p + t u and q + s v. Null when they are parallel. */
+export function lineMeet(p, u, q, v) {
+  const d = u[0] * v[1] - u[1] * v[0];
+  if (Math.abs(d) < 1e-9) return null;
+  const t = ((q[0] - p[0]) * v[1] - (q[1] - p[1]) * v[0]) / d;
+  return [p[0] + u[0] * t, p[1] + u[1] * t];
+}
+
 export const round = (v, d = 2) => { const k = 10 ** d; return Math.round(v * k) / k; };
 export const SQFT = 10.7639;

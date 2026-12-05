@@ -63,6 +63,9 @@ async function run(browser, vp, name, theme, only) {
   const fonts = await page.evaluate(() => ({ fr: document.fonts.check('600 20px Fraunces'), it: document.fonts.check('16px "Inter Tight"'), n: document.fonts.size }));
   if (fontCss && !(fonts.fr && fonts.it)) console.log('  note: local fonts did not load', JSON.stringify(fonts));
   const ids = await page.evaluate(() => window.__homes.buildings.map((b) => b.id));
+  const brokenIds = await page.evaluate(() => (window.__homes.broken || []).map((b) => `${b.id}: ${b.error}`));
+  for (const q of brokenIds) console.log(`  BROKEN (not drawn, the others go on) ${q}`);
+  if (only && !ids.includes(only)) { console.log(`  ${only} could not be loaded; nothing to photograph`); failures.push(`${only} is broken`); await ctx.close(); return; }
   console.log(`\n== ${name} ${vp.width}x${vp.height} ${theme}: ${ids.join(', ')}`);
   for (const id of only ? [only] : ids) {
     await page.evaluate((i) => window.__homes.show(i), id);
@@ -74,7 +77,7 @@ async function run(browser, vp, name, theme, only) {
     await calm();
     await page.screenshot({ path: join(out, `${tag}-0-top.png`) });
     await page.screenshot({ path: join(out, `${tag}-full.png`), fullPage: true });
-    const shots = { hero: '.hero', stack: '.stack', floor: '.sec[id^="plans-"] .split', unit: '.panel > div > .sec:nth-of-type(4) .split', life: '.life', sun: '.sec[aria-labelledby^="sun-"]', schedule: '.sec[aria-labelledby^="a-"]' };
+    const shots = { hero: '.hero', stack: '.stack', floor: '.sec[id^="plans-"] .split', unit: '.sec[aria-labelledby^="u-"] .split', life: '.life', sun: '.sec[aria-labelledby^="sun-"]', schedule: '.sec[aria-labelledby^="a-"]', tiers: '.sec[aria-labelledby^="rp-"]' };
     for (const [k, sel] of Object.entries(shots)) {
       const loc = page.locator(sel).first();
       if (await loc.count()) { await loc.scrollIntoViewIfNeeded(); await calm(); await loc.screenshot({ path: join(out, `${tag}-${k}.png`) }); }
@@ -132,35 +135,52 @@ async function run(browser, vp, name, theme, only) {
         await zin.click(); await zin.click(); await zin.click();
         await page.waitForTimeout(500);
         await page.locator('.sec[id^="plans-"] .viewer').screenshot({ path: join(out, `${tag}-floor-zoom.png`) });
+        // and the south-east corner of the same floor, close up (in the sample: the home placed at 16 degrees), reached with the arrow keys
+        const stage = page.locator('.sec[id^="plans-"] .viewer__stage');
+        await stage.focus();
+        { const dl = tb.filter({ hasText: 'Daylight' }); if (await dl.count() && (await dl.getAttribute('aria-pressed')) === 'true') { await dl.click(); await page.waitForTimeout(300); await stage.focus(); } }
+        for (let i = 0; i < 15; i++) await page.keyboard.press('ArrowRight');
+        for (let i = 0; i < 6; i++) await page.keyboard.press('ArrowDown');
+        await page.waitForTimeout(600); await calm();
+        await page.locator('.sec[id^="plans-"] .viewer').screenshot({ path: join(out, `${tag}-floor-zoom-se.png`) });
+        // the state the residents voted in, with its badge and the picker labelled as their choice
+        const voteBtn = page.locator('.sec[id^="plans-"] .pick--vote .btn .vote-badge');
+        if (await voteBtn.count()) {
+          await page.locator('.sec[id^="plans-"] [data-z="reset"]').click(); await page.waitForTimeout(300);
+          await voteBtn.first().click(); await page.waitForTimeout(450); await calm();
+          await page.locator('.sec[id^="plans-"]').screenshot({ path: join(out, `${tag}-vote.png`) });
+          await page.locator('.sec[id^="plans-"] .pick--vote .btn').first().click(); await page.waitForTimeout(250);
+        }
       }
-      const unitBtns = page.locator('.panel > div > .sec:nth-of-type(4) > .pick .btn');
+      const unitBtns = page.locator('.sec[aria-labelledby^="u-"] > .pick .btn');
       for (let i = 0; i < await unitBtns.count(); i++) {
         await unitBtns.nth(i).click();
         await page.waitForTimeout(300);
         const uid = await unitBtns.nth(i).getAttribute('data-id');
         await calm();
-        await page.locator('.panel > div > .sec:nth-of-type(4) .viewer').screenshot({ path: join(out, `${tag}-unit-${uid}.png`) });
-        const ur = page.locator('.panel > div > .sec:nth-of-type(4) .pick--routes .btn');
+        await page.locator('.sec[aria-labelledby^="u-"] .viewer').screenshot({ path: join(out, `${tag}-unit-${uid}.png`) });
+        const ur = page.locator('.sec[aria-labelledby^="u-"] .pick--routes .btn');
         if (await ur.count() > 1) {
           await ur.nth(1).click(); await page.waitForTimeout(300);
-          const sg = page.locator('.panel > div > .sec:nth-of-type(4) .toolbar .btn').filter({ hasText: 'Sightlines' });
+          const sg = page.locator('.sec[aria-labelledby^="u-"] .toolbar .btn').filter({ hasText: 'Sightlines' });
           if (await sg.count()) { await sg.click(); await page.waitForTimeout(300); }
           await calm();
-          await page.locator('.panel > div > .sec:nth-of-type(4) .split').screenshot({ path: join(out, `${tag}-unit-${uid}-route.png`) });
+          await page.locator('.sec[aria-labelledby^="u-"] .split').screenshot({ path: join(out, `${tag}-unit-${uid}-route.png`) });
           if (await sg.count()) { await sg.click(); await page.waitForTimeout(200); }
         }
       }
       if (await unitBtns.count()) { await unitBtns.first().click(); await page.waitForTimeout(250); }
-      const ub = page.locator('.panel > div > .sec:nth-of-type(4) .toolbar .btn');
+      const ub = page.locator('.sec[aria-labelledby^="u-"] .toolbar .btn');
       for (const label of ['Dimensions', 'Daylight']) { const btn = ub.filter({ hasText: label }); if (await btn.count()) { await btn.click(); await page.waitForTimeout(250); } }
       await calm();
-      await page.locator('.panel > div > .sec:nth-of-type(4) .split').screenshot({ path: join(out, `${tag}-unit-overlays.png`) });
+      // a civic building has no homes, so no unit plan to photograph
+      if (await page.locator('.sec[aria-labelledby^="u-"] .split').count()) await page.locator('.sec[aria-labelledby^="u-"] .split').screenshot({ path: join(out, `${tag}-unit-overlays.png`) });
     }
     const info = await page.evaluate(() => ({
       svgs: document.querySelectorAll('svg.hp').length, nan: [...document.querySelectorAll('svg.hp')].some((s) => /NaN|undefined/.test(s.outerHTML)),
-      overflow: document.documentElement.scrollWidth > window.innerWidth + 1, hits: document.querySelectorAll('svg.hp .hit').length,
+      overflow: document.documentElement.scrollWidth > window.innerWidth + 1, hits: document.querySelectorAll('svg.hp .hit').length, units: !!document.querySelector('.sec[aria-labelledby^="u-"]'),
     }));
-    check(info.svgs >= 4, `${id}: four drawings on the page (got ${info.svgs})`);
+    check(info.svgs >= (info.units ? 4 : 3), `${id}: ${info.units ? 'four' : 'three'} drawings on the page (got ${info.svgs})`);
     check(!info.nan, `${id}: no NaN or undefined in the drawings`);
     check(!info.overflow, `${id}: no sideways scroll at ${vp.width}px`);
     check(info.hits > 10, `${id}: rooms can be hovered (${info.hits} hit areas)`);

@@ -739,3 +739,9 @@ body.modal-open .leaflet-control-container { visibility: hidden; }
 
 .acard__link { font-size: 13px; text-align: center; }
 .credits__more a { font-weight: 600; }
+
+/* "Look inside" on the building card (the explorer brings its own styles when it loads: src/plangen/explorer.js) */
+.cell-pop .bcard__look { margin: 0 0 12px; }
+.cell-pop .bcard__look .btn { min-height: 42px; gap: 8px; }
+.bcard__badge { display: inline-block; padding: 1px 7px; border-radius: 999px; border: 1px solid currentColor; font-size: 10.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; opacity: .85; }
+.cell-pop .bcard__lookStatus { margin: 6px 0 0; font-size: 12px; color: var(--danger); }

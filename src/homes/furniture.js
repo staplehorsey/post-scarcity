@@ -69,9 +69,10 @@ function bed(w, d, pillows) {
   return s;
 }
 
-function tableSet(w, d, { ends = false } = {}) {
+function tableSet(w, d, { ends = false, seats = null } = {}) {
   const tw = w - 0.1, td = d - 1.0, tx = 0.05, ty = 0.5;
-  const k = Math.max(1, Math.floor(tw / 0.6));
+  // chairs along each long side: one per 0.6 m, or the number the piece is named for (a table for four has two a side)
+  const k = seats || Math.max(1, Math.floor(tw / 0.6));
   let s = '';
   for (let i = 0; i < k; i++) {
     const cx = tx + ((i + 0.5) / k) * tw;
@@ -112,7 +113,7 @@ const DRAW = {
   windowseat: (w, d) => R(0, 0, w, d, 0.04) + R(0.06, 0.06, 0.4, d - 0.12, 0.08, 'fl') + R(w - 0.46, 0.06, 0.4, d - 0.12, 0.08, 'fl'),
   lounger: (w, d) => R(0, 0, w, d, 0.1) + L(0, d * 0.34, w, d * 0.34) + pillow(0.1, 0.08, w - 0.2, 0.26),
   beanbag: (w, d, it, rnd) => P(blob(w / 2, d / 2, w / 2, rnd, 0.1, 8), 'fu') + P(blob(w / 2, d / 2, w / 5, rnd, 0.2, 6), 'fl'),
-  'table.dining4': tableSet, 'table.dining6': tableSet, 'table.dining8': tableSet, 'table.dining10': tableSet, 'table.long': tableSet, 'table.rest4': tableSet,
+  'table.dining4': tableSet, 'table.dining6': tableSet, 'table.dining8': tableSet, 'table.dining10': tableSet, 'table.long': tableSet, 'table.rest4': (w, d) => tableSet(w, d, { seats: 2 }),
   'table.rest2': (w, d) => chair(w / 2, 0.24, 0) + chair(w / 2, d - 0.24, 180) + R(0.03, 0.45, w - 0.06, d - 0.9, 0.02) + setting(w / 2 - 0.05, 0.62) + setting(w / 2 - 0.05, d - 0.62),
   'table.cafe': (w, d) => chair(w / 2, 0.24, 0) + chair(w / 2, d - 0.24, 180) + C(w / 2, d / 2, 0.32) + C(w / 2 - 0.1, d / 2 - 0.1, 0.05, 'fl') + C(w / 2 + 0.1, d / 2 + 0.08, 0.05, 'fl'),
   'table.round': (w, d) => {

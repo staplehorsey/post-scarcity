@@ -21,11 +21,14 @@
     // release. It is appended to the stylesheet and the entry module, and an import map adds
     // it to every module the page imports, so one release is never mixed with another.
     (function () {
-      var BUILD = '2026.12.04-7';
+      var BUILD = '2026.12.04-8';
       window.MEGACITY_BUILD = BUILD;
       var base = document.getElementById('srcBase').href; // absolute URL of src/
       var modules = ['app.js', 'render.js', 'relief.js', 'growth.js', 'config.js', 'compare.js', 'patterns.js', 'version.js', 'geo.js', 'terrain.js', 'synthetic.js', 'presets.js',
-        'ski.js', 'worker.js', 'search.js', 'data/cities.js', 'data/madrid.js', 'data/attractions.js', 'data/breckenridge.js', 'data/regions.js'];
+        'ski.js', 'worker.js', 'search.js', 'copy.js', 'data/cities.js', 'data/madrid.js', 'data/attractions.js', 'data/breckenridge.js', 'data/regions.js'];
+      // "Look inside" loads these only when a building is opened (the map's first load fetches none of them)
+      ['explorer', 'contract', 'city', 'cutaway', 'walk', 'footprints', 'poly', 'index', 'building', 'emit', 'furnish', 'home', 'programme', 'zoning', 'worker', 'archetypes/index', 'archetypes/engine']
+        .forEach(function (m) { modules.push('plangen/' + m + '.js'); });
       var map = { imports: {} };
       modules.forEach(function (m) { map.imports[base + m] = base + m + '?v=' + BUILD; });
       var im = document.createElement('script');

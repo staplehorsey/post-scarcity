@@ -304,7 +304,7 @@ now" texts in `src/data/attractions.js`) were read and are fine as they are.
 |---|---|---|---|---|
 | title | Drop a pin anywhere on Earth | A 4,500 sq ft home for every household | `empty.title` | The offer is the first thing a visitor reads; the instruction moves to the button. |
 | text | Pick the place you think is the best on the planet. We will fit 341.8 million people there and show you the garden city they would make. | That is about 1,800 sq ft per person and 2.4 times the average American home today. Pick the place you love most and see all 341.8 million people fit there. | `empty.text` |  |
-| buttons | Drop a pin / Try Big Sur | Drop a pin | `empty.drop` | Keep. `empty.preset` takes the place name. |
+| buttons | Drop a pin / Try San Francisco | Drop a pin | `empty.drop` | Keep. `empty.preset` takes the place name. |
 
 **Pins (index.html, app.js)**
 

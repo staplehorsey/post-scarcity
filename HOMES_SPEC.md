@@ -84,3 +84,20 @@ The project and game are called **Post Scarcity Sim**. Use it in titles, the HUD
 ## Files
 
 `homes.html`, `src/homes/plan.js` (renderer), `src/homes/validate.js`, `src/homes/SCHEMA.md`, `src/homes/homes.css`, `src/homes/app.js`, `src/homes/buildings/{single,family,elder,cluster}.js`, `docs/homes/*.md` (rationales and reviews), `tests/homes.test.mjs`. Plain ES modules, no build step, relative paths (the site is served from a sub-path on GitHub Pages). Do not touch `index.html` or `src/*.js` of the sim; another team is editing those.
+
+## The 2,000 sq ft is kept: supply-led abundance (user ruling, 2026-12-04 21:57)
+
+The user was shown the audit (docs/homes/audit-open-rooms.md: demand-sized venues fill about 40 m² of the 185.81 m² per household) and ruled: "yeah keep it there should be random things like bowling alleys or chem labs or manufacturing centers".
+
+Rulings that follow:
+1. The shared budget stays 185.81 m² per household. It is SUPPLY, not demand: the site says plainly that the city builds several times more shared space than today's habits would fill.
+2. Three kinds of shared room, each declared:
+   - `residents`: sized by the programme maths for the people who live there (unchanged).
+   - `open`, basis `demand`: whole standard venues from the block's list in the services model (school, nursery, café, clinic...). Catchment comes from the model, never from the architect.
+   - `open`, basis `abundance`: the long tail (bowling alley, chemistry lab, fab shop, pottery, observatory, recording studio, racing sims, glass-blowing, test kitchen, machine shop...). Sized from real-world space standards for a stated CAPACITY (lanes, benches, machines, seats). No catchment and no utilisation claim is made for them; the plan shows what it holds.
+3. Abundance venues are drawn from a shared catalogue (src/data/venues-abundance.js) so buildings differ: each building takes a varied, seeded assortment; neighbours should not repeat. No invented head counts anywhere.
+4. District-scale venues (planetarium, concert hall, large bath house, climbing centre) may sit in home buildings only as abundance venues at a size the building can honestly hold, or else in their own civic buildings.
+5. Safety: labs and manufacturing need their own rules (separation from homes, extraction, goods access, hazardous stores, noise, robots doing the dangerous work).
+
+### Lead ruling on filling the long tail (after the catalogue, 2026-12-04)
+The whole catalogue at one-of-each fills about 16,760 m²; the young people's buildings have about 19,000–20,000 m² to fill. Ruling: (1) no empty shells and no padding residents' rooms beyond their band; (2) large venues are welcome ("manufacturing centers"): an architect may draw a venue above the catalogue's typical size up to its max, and may propose a higher max for making/manufacturing, film stage, ice and hall sports where a real precedent of that size exists (state it in the rationale; the toolkit owner will raise the catalogue, not the architect); (3) a second venue of the same kind is allowed only in a different neighbourhood/segment of the building and at most twice; (4) if area still remains, report the shortfall honestly in the rationale rather than inventing uses.

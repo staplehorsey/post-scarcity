@@ -4,7 +4,7 @@
 import {
   rect, polyArea, bbox, centroid, pointInPoly, sharedEdges, outwardNormal, dist, isRectPoly,
   IDENT, applyT, applyTv, polyT, compose, translateT, rotateT, mirrorXT, mirrorYT, placementT, detT,
-  overlapArea, SQFT, round,
+  overlapArea, areaOutside, polysOverlap, diameter, SQFT, round, isOrtho, isRectAny, obb, sheetBearing, bearingVec,
 } from './geom.js';
 
 export { rect };
@@ -198,7 +198,8 @@ export const FURNITURE = {
 };
 // Flags on kinds defined above. seat: counts for the "somewhere to sit along the way" rule. loud: makes its room loud.
 // front: clear depth needed in front for a door or drawer to open. kit: part of a kitchen aisle. pull: chairs on the two long sides.
-// use: 'none' (no need to walk up to it) | 'any' (any side will do); default: the front, opposite the wall side.
+// use: 'none' (no need to walk up to it) | 'any' (any side will do) | 'long' (either long side, or the front);
+// default: the front, the side opposite the wall side (at rot: 0 the wall side is north, so the front is south).
 const flag = (kinds, fl) => { for (const k of kinds) Object.assign(FURNITURE[k], fl); };
 flag(['bench', 'bench.park', 'armchair', 'sofa.2', 'sofa.3', 'sofa.corner', 'windowseat', 'rocker', 'chair', 'bootbench'], { seat: 1 });
 flag(['pingpong', 'piano.upright', 'piano.grand', 'weights', 'lathe', 'bar.counter'], { loud: 2 });
@@ -209,6 +210,11 @@ flag(['fridge'], { front: 0.7, kit: 1 }); flag(['oven', 'dishwasher', 'range'], 
 flag(['counter', 'island', 'island.stools', 'kitchen.pass'], { kit: 1 });
 flag(['table.dining4', 'table.dining6', 'table.dining8', 'table.dining10', 'table.long', 'table.rest4', 'table.shared', 'table.refectory'], { pull: 'both', use: 'any' });
 flag(['desk', 'desk.homework', 'schooldesk'], { pull: 'front' });
+// baths are stepped into over a long side; a shower tray and an accessible WC are approached from the front or from either side
+for (const k of ['bath', 'bath.accessible']) if (FURNITURE[k]) FURNITURE[k].use = 'long';
+for (const k of ['shower', 'shower.level', 'wc.accessible']) if (FURNITURE[k]) FURNITURE[k].use = 'any';
+// a robot's charging dock is walked up to by robots, not by people with 0.9 m to spare
+if (FURNITURE['robot.dock']) FURNITURE['robot.dock'].use = 'none';
 flag(['bed.double', 'bed.queen', 'bed.king'], { sides: 0.6, use: 'any' });
 flag(['sofa.2', 'sofa.3', 'sofa.corner', 'island.stools', 'bench', 'bench.park', 'workbench', 'bar.counter', 'reception', 'toybox', 'hoist.pool', 'windowseat', 'nappy'], { use: 'any' });
 flag(['bed.single', 'bed.bunk', 'bed.cot', 'cot', 'bed.hospital', 'couch.treatment', 'massage', 'couch.exam', 'table.round', 'table.coffee', 'table.cafe', 'table.rest2', 'table.side',
@@ -257,11 +263,13 @@ export function open(a, b) {
   return { a, b, kind: 'open' };
 }
 /**
- * A window in `room` on its named edge 'N' | 'E' | 'S' | 'W' (the room's wall facing that way), or an edge index.
+ * A window in `room` on its named edge 'N' | 'E' | 'S' | 'W' (the room's wall facing that way: the squarest within 45 degrees), an edge
+ * index, or { facing: degrees } (a true bearing, clockwise from up the sheet) for a wall at any angle.
  * opts: w, offset (from the wall's start), pos (0..1), full (whole wall less 0.3 m each end), count (several, evenly spaced),
  * at [x,y] (picks among several walls facing the same way), kind 'window' | 'full' (floor to ceiling) | 'high' (clerestory).
  */
 export function win(roomId, edge, opts = {}) {
+  if (edge && typeof edge === 'object' && edge.facing != null) return { room: roomId, edge: 'N', facing: edge.facing, ...opts };
   return { room: roomId, edge, ...opts };
 }
 /**
@@ -278,37 +286,98 @@ export function f(kind, x, y, opts = {}) {
  * or a negative number to measure from the far end. opts.gap: distance off the wall.
  */
 export function against(roomOrRect, edge, kind, along = 'c', opts = {}) {
-  const b = bbox(shapeOf(roomOrRect));
   const lib = FURNITURE[kind] || { w: 1, d: 1 };
   const w = opts.w ?? lib.w, d = opts.d ?? lib.d, gap = opts.gap ?? 0;
-  const horizontal = edge === 'N' || edge === 'S';
-  const len = horizontal ? b.w : b.h;
-  let s = along === 'c' ? (len - w) / 2 : along < 0 ? len + along - w : along;
   const o = { ...opts };
-  delete o.gap;
-  if (edge === 'N') return f(kind, b.x0 + s, b.y0 + gap, { ...o, rot: 0 });
-  if (edge === 'S') return f(kind, b.x0 + s, b.y1 - d - gap, { ...o, rot: 180 });
-  if (edge === 'E') return f(kind, b.x1 - d - gap, b.y0 + s, { ...o, rot: 90 });
-  return f(kind, b.x0 + gap, b.y0 + s, { ...o, rot: 270 });
+  delete o.gap; delete o.at;
+  const polys = polysOf(roomOrRect);
+  // the happy path: a room whose walls run along x and y, placed by its bounding box (unchanged since phase H1)
+  if (typeof edge === 'string' && DIRS[edge] && polys.every((q) => isOrtho(q)) && !opts.at) {
+    const b = bbox(polys.flat());
+    const horizontal = edge === 'N' || edge === 'S';
+    const len = horizontal ? b.w : b.h;
+    const s = along === 'c' ? (len - w) / 2 : along < 0 ? len + along - w : along;
+    if (edge === 'N') return f(kind, b.x0 + s, b.y0 + gap, { ...o, rot: 0 });
+    if (edge === 'S') return f(kind, b.x0 + s, b.y1 - d - gap, { ...o, rot: 180 });
+    if (edge === 'E') return f(kind, b.x1 - d - gap, b.y0 + s, { ...o, rot: 90 });
+    return f(kind, b.x0 + gap, b.y0 + s, { ...o, rot: 270 });
+  }
+  // any wall at any angle: the piece stands with its back along the wall, measured from the wall's start
+  const wl = wallOf(roomOrRect, edge, opts.at);
+  if (!wl) return f(kind, 0, 0, { ...o, rot: 0 });
+  const s = along === 'c' ? (wl.len - w) / 2 : along < 0 ? wl.len + along - w : along;
+  return f(kind, 0, 0, { ...o, rot: 0, T: wallFrame(wl, s, w, gap) });
+}
+/** The polygons of a room, a space, a part of one ({ shape } / { parts }) or a bare polygon. */
+function polysOf(r) {
+  if (isPoly(r)) return [r];
+  if (r && r.shape) return [r.shape];
+  if (r && r.poly) return [r.poly];
+  if (r && r.parts) return r.parts;
+  return [];
+}
+/**
+ * The wall of a room that an edge name picks: 'N' | 'E' | 'S' | 'W' (the wall whose outward face looks most nearly that way, within
+ * 45 degrees), an edge index, or { facing: degrees clockwise from up the sheet }. `at` picks among several. The start of a wall is
+ * its west end (its north end when it runs straight up the sheet), as for doors and windows.
+ * Returns { a, b, len, n (outward unit normal), dir (unit vector from start to end), bearing } or null.
+ */
+export function wallOf(roomOrRect, edge, at = null) {
+  const cands = wallCandidates(polysOf(roomOrRect), edge);
+  const e = pickEdge(cands, at);
+  if (!e) return null;
+  const [a, b] = canonEdge(e.a, e.b), len = dist(a, b);
+  return { a, b, len, n: e.n, dir: [(b[0] - a[0]) / len, (b[1] - a[1]) / len], bearing: sheetBearing(e.n) };
+}
+function wallCandidates(polys, edge) {
+  const want = typeof edge === 'string' && DIRS[edge] ? DIRS[edge] : edge && typeof edge === 'object' && edge.facing != null ? bearingVec(edge.facing) : null;
+  const all = [];
+  polys.forEach((p) => p.forEach((a, i) => {
+    const b = p[(i + 1) % p.length];
+    if (dist(a, b) < 1e-6) return;
+    const n = outwardNormal(p, a, b);
+    all.push({ a, b, len: dist(a, b), n, i, dot: want ? n[0] * want[0] + n[1] * want[1] : 0 });
+  }));
+  if (typeof edge === 'number') return all.filter((e) => e.i === edge);
+  if (!want) return [];
+  // walls that face squarely that way (within 26 degrees) first, as before; failing those, the walls within 45 degrees of it
+  const square = all.filter((e) => e.dot > 0.9);
+  if (square.length) return square;
+  const slant = all.filter((e) => e.dot > 0.7072);
+  if (!slant.length) return [];
+  const best = Math.max(...slant.map((e) => e.dot));
+  return slant.filter((e) => e.dot > best - 0.02);
+}
+/** The transform that stands a piece w wide with its back on wall `wl`, `s` metres from the wall's start and `gap` off it. */
+function wallFrame(wl, s, w, gap = 0) {
+  const ni = [-wl.n[0], -wl.n[1]];           // into the room
+  const t = [ni[1], -ni[0]];                 // the piece's own x axis: with y into the room, x runs so that nothing is mirrored
+  const same = t[0] * wl.dir[0] + t[1] * wl.dir[1] > 0;
+  const k = same ? s : s + w;
+  const o = [wl.a[0] + wl.dir[0] * k + ni[0] * gap, wl.a[1] + wl.dir[1] * k + ni[1] * gap];
+  return [t[0], t[1], ni[0], ni[1], o[0], o[1]];
 }
 /**
  * A kitchen run against a wall: worktop of length w with sink, hob and fridge, tagged for the work-triangle check.
  * kitchenRun(room, 'S', 0.6, { w: 3.6, sink: 0.4, hob: 2.2, fridge: 'end' | 'start' | false, oven: true })
  * sink and hob are offsets along the worktop.
  */
-export function kitchenRun(roomOrRect, edge, along, { w = 3.6, sink = 0.4, hob = null, fridge = 'end', oven = false, dishwasher = null } = {}) {
-  const b = bbox(shapeOf(roomOrRect));
-  const len = edge === 'N' || edge === 'S' ? b.w : b.h;
+export function kitchenRun(roomOrRect, edge, along, { w = 3.6, sink = 0.4, hob = null, fridge = 'end', oven = false, dishwasher = null, at = null } = {}) {
+  const ortho = typeof edge === 'string' && DIRS[edge] && polysOf(roomOrRect).every((q) => isOrtho(q)) && !at;
+  const b = bbox(polysOf(roomOrRect).flat());
+  const wl = ortho ? null : wallOf(roomOrRect, edge, at);
+  const len = ortho ? (edge === 'N' || edge === 'S' ? b.w : b.h) : wl ? wl.len : 0;
   const s = along === 'c' ? (len - w) / 2 : along < 0 ? len + along - w : along;
-  const out = [against(roomOrRect, edge, 'counter', s, { w })];
-  if (sink != null) out.push(against(roomOrRect, edge, 'sink', s + sink));
+  const ag = (kind, al, o = {}) => against(roomOrRect, edge, kind, al, at ? { ...o, at } : o);
+  const out = [ag('counter', s, { w })];
+  if (sink != null) out.push(ag('sink', s + sink));
   if (hob == null) hob = Math.max(sink + 1.5, w - 1.0);
-  out.push(against(roomOrRect, edge, 'hob', s + hob));
-  if (oven) out.push(against(roomOrRect, edge, 'oven', fridge === 'start' ? s + w : s - 0.6));
+  out.push(ag('hob', s + hob));
+  if (oven) out.push(ag('oven', fridge === 'start' ? s + w : s - 0.6));
   // dishwasher: true puts it beside the sink; a number is its offset along the worktop (it sits under the worktop)
-  if (dishwasher != null && dishwasher !== false) out.push(against(roomOrRect, edge, 'dishwasher', s + (dishwasher === true ? sink + 0.95 : dishwasher)));
-  if (fridge === 'end') out.push(against(roomOrRect, edge, 'fridge', s + w + 0.02));
-  if (fridge === 'start') out.push(against(roomOrRect, edge, 'fridge', s - 0.72));
+  if (dishwasher != null && dishwasher !== false) out.push(ag('dishwasher', s + (dishwasher === true ? sink + 0.95 : dishwasher)));
+  if (fridge === 'end') out.push(ag('fridge', s + w + 0.02));
+  if (fridge === 'start') out.push(ag('fridge', s - 0.72));
   return out;
 }
 /** Repeat an item (furniture, space, placement): array(f('table.rest4', 2, 2), { nx: 4, ny: 2, dx: 2.4, dy: 2.6 }) */
@@ -321,7 +390,8 @@ const shiftPoly = (p, dx, dy) => p.map(([x, y]) => [x + dx, y + dy]);
 function shift(item, dx, dy, suffix) {
   if (Array.isArray(item) && !isPoly(item)) return item.map((it) => shift(it, dx, dy, suffix));
   const o = { ...item };
-  if ('x' in o && 'y' in o) { o.x += dx; o.y += dy; }
+  if (o.T && 'x' in o && 'y' in o) o.T = compose(translateT(dx, dy), o.T); // a piece stood against an angled wall carries its own transform
+  else if ('x' in o && 'y' in o) { o.x += dx; o.y += dy; }
   if (o.at) o.at = [o.at[0] + dx, o.at[1] + dy];
   if (o.shape) o.shape = shiftPoly(o.shape, dx, dy);
   if (o.parts) o.parts = o.parts.map((p) => shiftPoly(p, dx, dy));
@@ -344,10 +414,50 @@ export function mirrorX(base, id, over = {}) {
 export function mirrorY(base, id, over = {}) {
   return { kind: 'unit', id, base, mirror: 'y', ...over };
 }
-/** Place a unit type on a floor: place('A', { at: [x, y], rot: 0 | 90 | 180 | 270, mirror: 'x' | 'y' | 'xy', label }) */
+/**
+ * Place a unit type on a floor: place('A', { at: [x, y], rot, mirror: 'x' | 'y' | 'xy', label, part }).
+ * `rot` is any angle, clockwise in degrees (16 as readily as 90). The unit is mirrored in its own frame, turned, then moved so that the
+ * top-left corner of its bounding box lands on `at`. For a home set out along a curve use place('A', bar(length, depth, { at, bearing })):
+ * bar() works out `at` and `rot` from the centre and the way the home faces.
+ */
 export function place(unitId, opts = {}) {
   return { unit: unitId, ...opts };
 }
+/**
+ * A rectangular home (a "bar") `lengthM` long and `depthM` deep, placed tangent to a curve.
+ *   at       the anchor point on the sheet: the centre of the bar (default), or the middle of its outer or inner long face (anchor: 'outer' | 'inner')
+ *   bearing  the way its outer long face looks, in degrees clockwise from up the sheet: 0 leaves the unit as drawn (its top wall
+ *            facing up), 16 turns it 16 degrees clockwise. The long axis is the tangent of the curve at that point.
+ * Returns { at, rot, centre, corners, bearing, tangent }: `at` and `rot` are what place() wants, so place('A', { ...bar(29.03, 14.4, p), label })
+ * (or place('A', bar(...))) puts a unit whose frame is lengthM x depthM there. corners are top-left, top-right, bottom-right, bottom-left
+ * of the bar as turned (its outer face first); use them to draw the plate or a space under the home.
+ */
+export function bar(lengthM, depthM, { at = [0, 0], bearing = 0, anchor = 'centre', ...rest } = {}) {
+  const n = bearingVec(bearing), t = [-n[1], n[0]]; // n: out of the outer long face; t: along the bar, to the right when looking out
+  const k = anchor === 'outer' ? -depthM / 2 : anchor === 'inner' ? depthM / 2 : 0;
+  const c = [at[0] + n[0] * k, at[1] + n[1] * k];
+  const P = (a, d) => [c[0] + t[0] * a + n[0] * d, c[1] + t[1] * a + n[1] * d];
+  const L = lengthM / 2, D = depthM / 2;
+  const corners = [P(-L, D), P(L, D), P(L, -D), P(-L, -D)];
+  const bb = bbox(corners);
+  return { ...rest, at: [bb.x0, bb.y0], rot: ((bearing % 360) + 360) % 360, centre: c, corners, bearing: ((bearing % 360) + 360) % 360, tangent: t };
+}
+/**
+ * Points and bearings along a faceted crescent: `count` stations on a circle of `radius`, `stepDeg` apart (or an array of bearings,
+ * one per station, for unequal steps), centred on the middle of the run. Each is { at, bearing, index }, ready for bar():
+ *   arcPlacement(110, 6, 16).map((p) => place('E', bar(29.03, 14.4, p)))
+ * opts: centre [x, y] of the circle (default: so that the station at bearing `mid` sits at `origin`), mid (bearing of the middle of
+ * the run, default 0: the crescent bulges up the sheet and its hollow side faces down), origin (default [0, 0]).
+ * Two bars L long and D deep whose centres are on the circle touch at their inner corners when stepDeg = 2 atan((L / 2) / (radius - D / 2)).
+ */
+export function arcPlacement(radius, count, stepDeg, { centre = null, mid = 0, origin = [0, 0] } = {}) {
+  const bearings = Array.isArray(stepDeg) ? stepDeg.slice(0, count) : Array.from({ length: count }, (_, i) => mid + (i - (count - 1) / 2) * stepDeg);
+  const m = bearingVec(mid);
+  const c = centre || [origin[0] - m[0] * radius, origin[1] - m[1] * radius];
+  return bearings.map((b, index) => { const v = bearingVec(b); return { at: [c[0] + v[0] * radius, c[1] + v[1] * radius], bearing: b, index, centre: c }; });
+}
+/** The step, in degrees, at which bars L long and D deep on a circle of `radius` (through their centres) touch at their inner corners. */
+export const arcStep = (radius, lengthM, depthM) => (2 * Math.atan(lengthM / 2 / (radius - depthM / 2)) * 180) / Math.PI;
 /** A floor type. levels: n or [from, to] inclusive. */
 export function floor(spec) {
   return { kind: 'floor', ...spec };
@@ -385,11 +495,14 @@ const frameT = ({ at = [0, 0], rot = 0, mirror = null } = {}) => {
 };
 const EDGE_OF = (v) => (Math.abs(v[0]) > Math.abs(v[1]) ? (v[0] > 0 ? 'E' : 'W') : v[1] > 0 ? 'S' : 'N');
 const isPt = (q) => Array.isArray(q) && q.length === 2 && typeof q[0] === 'number';
+const GROUP_KEYS = ['spaces', 'doors', 'windows', 'furniture', 'notes', 'cores', 'sightlines', 'stops', 'suites'];
 function xform(item, m) {
   if (Array.isArray(item) && !isPoly(item) && !isPt(item)) return item.map((it) => xform(it, m));
   if (!item || typeof item !== 'object' || Array.isArray(item)) return item;
   const o = { ...item };
   if (o.kind === 'suite') { for (const k of ['spaces', 'doors', 'windows', 'furniture', 'notes']) o[k] = xform(o[k], m); return o; }
+  // a plain group object ({ spaces, doors, windows, furniture, notes, cores, sightlines, stops }): transform each list it holds
+  if (o.kind == null && !o.shape && !o.parts && typeof o.x !== 'number' && o.a == null && o.room == null && !isPt(o.at) && GROUP_KEYS.some((k) => Array.isArray(o[k]))) { for (const k of GROUP_KEYS) if (o[k] != null) o[k] = xform(o[k], m); return o; }
   if ('unit' in o && o.kind !== 'sightline' && !('from' in o)) throw new Error('frame(): a unit placement cannot go in a frame; use place(unit, { at, rot, mirror })');
   if (typeof o.kind === 'string' && typeof o.x === 'number' && typeof o.y === 'number' && !o.shape && !o.parts) { o.T = o.T ? compose(m, o.T) : m; return o; }
   if (o.shape) o.shape = polyT(m, o.shape);
@@ -397,7 +510,14 @@ function xform(item, m) {
   if (isPt(o.at)) o.at = applyT(m, o.at);
   if (o.via) o.via = o.via.map((q) => applyT(m, q));
   if (o.stops) o.stops = xform(o.stops, m);
-  if (o.room != null && typeof o.edge === 'string' && DIRS[o.edge]) o.edge = EDGE_OF(applyTv(m, DIRS[o.edge]));
+  if (o.room != null && (o.facing != null || (o.edge && typeof o.edge === 'object' && o.edge.facing != null))) {
+    const b0 = o.facing != null ? o.facing : o.edge.facing;
+    o.facing = sheetBearing(applyTv(m, bearingVec(b0))); if (typeof o.edge === 'object') o.edge = 'N';
+  } else if (o.room != null && typeof o.edge === 'string' && DIRS[o.edge]) {
+    // a frame turned by a right angle re-points the edge name; at any other angle the window keeps its true bearing
+    const v = applyTv(m, DIRS[o.edge]), l = Math.hypot(v[0], v[1]) || 1;
+    if (Math.max(Math.abs(v[0]), Math.abs(v[1])) / l > 0.9999) o.edge = EDGE_OF(v); else o.facing = sheetBearing(v);
+  }
   if (o.kind === 'sightline') { if (isPt(o.from)) o.from = applyT(m, o.from); if (isPt(o.to)) o.to = applyT(m, o.to); }
   return o;
 }
@@ -415,31 +535,60 @@ export function frame(opts, items) {
  * put(room, 'table.round', { fx: 0.5, fy: 0.5 }), put(room, 'armchair', { fx: 0.85, fy: 0.2, rot: 200 })
  */
 export function put(roomOrRect, kind, { fx = 0.5, fy = 0.5, ...opts } = {}) {
-  const b = bbox(shapeOf(roomOrRect) || (roomOrRect.parts || []).flat());
   const lib = FURNITURE[kind] || { w: 1, d: 1 };
   const w = opts.w ?? lib.w, d = opts.d ?? lib.d;
+  const fr = ownFrame(roomOrRect);
+  if (fr) {
+    // a rectangle turned at an angle: fx runs along its first side, fy along the next, and the piece turns with the room
+    const c = [fr.o[0] + fr.u[0] * fx * fr.w + fr.v[0] * fy * fr.h, fr.o[1] + fr.u[1] * fx * fr.w + fr.v[1] * fy * fr.h];
+    const rot = ((opts.rot || 0) % 360 + 360) % 360;
+    const m = compose(translateT(c[0], c[1]), compose([fr.u[0], fr.u[1], fr.v[0], fr.v[1], 0, 0], compose(rotateT(rot), translateT(-w / 2, -d / 2))));
+    return f(kind, 0, 0, { ...opts, rot: 0, T: m });
+  }
+  const b = bbox(polysOf(roomOrRect).flat());
   const rot = ((opts.rot || 0) % 360 + 360) % 360;
   const swap = rot === 90 || rot === 270;
   return f(kind, b.x0 + fx * b.w - (swap ? d : w) / 2, b.y0 + fy * b.h - (swap ? w : d) / 2, opts);
+}
+/**
+ * The own frame of a room that is a rectangle turned at an angle (not square to the sheet): origin at its first corner, u along its
+ * first side, v along the next (turned so that nothing is mirrored), with the two lengths. Null for a room square to the sheet or of
+ * any other shape: those are placed by their bounding box.
+ */
+function ownFrame(roomOrRect) {
+  const polys = polysOf(roomOrRect);
+  if (polys.length !== 1 || isOrtho(polys[0]) || !isRectAny(polys[0])) return null;
+  const q = polys[0], w = dist(q[0], q[1]), h = dist(q[0], q[3]);
+  let o = q[0], u = [(q[1][0] - q[0][0]) / w, (q[1][1] - q[0][1]) / w], v = [(q[3][0] - q[0][0]) / h, (q[3][1] - q[0][1]) / h];
+  // a mirrored rectangle runs the other way round: start from its second corner so that u x v keeps the screen's handedness
+  if (u[0] * v[1] - u[1] * v[0] < 0) { o = q[1]; u = [-u[0], -u[1]]; }
+  return { o, u, v, w, h, angle: (Math.atan2(u[1], u[0]) * 180) / Math.PI };
 }
 /**
  * Fill a room (or rect) with a grid of one piece, centred, with a margin to the walls:
  * gridFill(restaurant, 'table.rest4', { dx: 3.0, dy: 3.0, margin: 1.2, rot: 0, max: 12, skip: (x, y, i, j) => false })
  */
 export function gridFill(roomOrRect, kind, { dx, dy, margin = 0.9, max = Infinity, skip = null, ...opts } = {}) {
-  const b = bbox(shapeOf(roomOrRect) || (roomOrRect.parts || []).flat());
+  const polys = polysOf(roomOrRect);
+  const fr = ownFrame(roomOrRect);
+  const b = fr ? { x0: 0, y0: 0, w: fr.w, h: fr.h } : bbox(polys.flat());
   const lib = FURNITURE[kind] || { w: 1, d: 1 };
   const rot = ((opts.rot || 0) % 360 + 360) % 360, swap = rot === 90 || rot === 270;
   const w = swap ? opts.d ?? lib.d : opts.w ?? lib.w, d = swap ? opts.w ?? lib.w : opts.d ?? lib.d;
   dx = dx ?? w + 0.9; dy = dy ?? d + 0.9;
   const nx = Math.max(0, Math.floor((b.w - 2 * margin - w) / dx) + 1), ny = Math.max(0, Math.floor((b.h - 2 * margin - d) / dy) + 1);
   const x0 = b.x0 + (b.w - ((nx - 1) * dx + w)) / 2, y0 = b.y0 + (b.h - ((ny - 1) * dy + d)) / 2;
+  // a room with slanting walls that is not a rectangle: keep only the pieces that stand wholly inside it
+  const slant = !fr && polys.some((q) => !isOrtho(q));
   const out = [];
   for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
     if (out.length >= max) break;
     const x = x0 + i * dx, y = y0 + j * dy;
     if (skip && skip(x, y, i, j)) continue;
-    out.push(f(kind, x, y, opts));
+    if (slant && !rect(x - 0.05, y - 0.05, w + 0.1, d + 0.1).every((q) => polys.some((pl) => pointInPoly(q, pl)))) continue;
+    const it = f(kind, x, y, opts);
+    if (fr) it.T = [fr.u[0], fr.u[1], fr.v[0], fr.v[1], fr.o[0], fr.o[1]];
+    out.push(it);
   }
   return out;
 }
@@ -448,15 +597,27 @@ export function gridFill(roomOrRect, kind, { dx, dy, margin = 0.9, max = Infinit
  * windowRhythm(living, 'N', { bay: 3.6, w: 1.8, kind: 'full' }). Give `id` when passing a bare rect.
  */
 export function windowRhythm(roomOrSpace, edge, { bay = 3.6, w = 1.8, id = null, inset = 0, ...opts } = {}) {
-  const b = bbox(shapeOf(roomOrSpace) || (roomOrSpace.parts || []).flat());
-  const horizontal = edge === 'N' || edge === 'S';
-  const len = (horizontal ? b.w : b.h) - 2 * inset;
-  const n = Math.max(1, Math.round(len / bay));
+  const polys = polysOf(roomOrSpace);
   const out = [];
+  if (typeof edge === 'string' && DIRS[edge] && polys.every((q) => isOrtho(q))) {
+    const b = bbox(polys.flat());
+    const horizontal = edge === 'N' || edge === 'S';
+    const len = (horizontal ? b.w : b.h) - 2 * inset;
+    const n = Math.max(1, Math.round(len / bay));
+    for (let i = 0; i < n; i++) {
+      const t = inset + ((i + 0.5) / n) * len;
+      const at = horizontal ? [b.x0 + t, edge === 'N' ? b.y0 : b.y1] : [edge === 'W' ? b.x0 : b.x1, b.y0 + t];
+      out.push(win(id ?? roomOrSpace.id, edge, { w: Math.min(w, len / n - 0.4), at, ...opts }));
+    }
+    return out;
+  }
+  // a wall at any angle: the bays run along the wall itself
+  const wl = wallOf(roomOrSpace, edge, opts.at);
+  if (!wl) return out;
+  const len = wl.len - 2 * inset, n = Math.max(1, Math.round(len / bay));
   for (let i = 0; i < n; i++) {
     const t = inset + ((i + 0.5) / n) * len;
-    const at = horizontal ? [b.x0 + t, edge === 'N' ? b.y0 : b.y1] : [edge === 'W' ? b.x0 : b.x1, b.y0 + t];
-    out.push(win(id ?? roomOrSpace.id, edge, { w: Math.min(w, len / n - 0.4), at, ...opts }));
+    out.push(win(id ?? roomOrSpace.id, typeof edge === 'number' ? edge : { facing: wl.bearing }, { w: Math.min(w, len / n - 0.4), ...opts, at: [wl.a[0] + wl.dir[0] * t, wl.a[1] + wl.dir[1] * t] }));
   }
   return out;
 }
@@ -552,15 +713,10 @@ function resolveWindows(wins, regionPolys, issues, where) {
   for (const w0 of flat(wins)) {
     const polys = regionPolys.get(w0.room);
     if (!polys) { issues.push({ rule: 'schema', where, msg: `window: unknown room id "${w0.room}"` }); continue; }
-    const cands = [];
-    polys.forEach((p) => p.forEach((a, i) => {
-      const b = p[(i + 1) % p.length];
-      const n = outwardNormal(p, a, b);
-      const ok = typeof w0.edge === 'number' ? i === w0.edge : DIRS[w0.edge] && n[0] * DIRS[w0.edge][0] + n[1] * DIRS[w0.edge][1] > 0.9;
-      if (ok) cands.push({ a, b, len: dist(a, b), n });
-    }));
+    // the wall: 'N' | 'E' | 'S' | 'W' (the wall that looks most nearly that way), an edge index, or { facing: degrees clockwise from up }
+    const cands = wallCandidates(polys, w0.facing != null ? { facing: w0.facing } : w0.edge);
     const e = pickEdge(cands, w0.at);
-    if (!e) { issues.push({ rule: 'schema', where, msg: `window in ${w0.room}: no wall facing ${w0.edge}` }); continue; }
+    if (!e) { issues.push({ rule: 'schema', where, msg: `window in ${w0.room}: no wall facing ${w0.facing != null ? w0.facing + ' degrees' : typeof w0.edge === 'object' ? JSON.stringify(w0.edge) : w0.edge}` }); continue; }
     const count = w0.count || 1;
     const full = w0.full || w0.kind === 'full' && w0.w == null;
     let w = w0.w ?? (full ? e.len - 0.6 : Math.min(e.len - 0.6, Math.max(1.2, e.len * 0.55)));
@@ -646,7 +802,7 @@ export function buildWalls(regions, opens = []) {
       else if (isOpen(r1.id, r2.id) || r1.nowall || r2.nowall) type = 'open';
       else if (r1.walk && r2.walk) type = 'line';
       else if (r1.outdoor && r2.outdoor) type = 'line';
-      else if (r1.outdoor || r2.outdoor) type = 'ext';
+      else if (r1.outdoor || r2.outdoor || !!r1.openAir !== !!r2.openAir) type = 'ext'; // inside against open air (a lobby beside an open gallery)
       else type = 'int';
     } else {
       if (r1.unit) continue;
@@ -659,11 +815,23 @@ export function buildWalls(regions, opens = []) {
 }
 
 function mergeCollinear(segs) {
-  // join touching collinear segments of the same type and the same neighbours so walls draw as long runs
+  // join touching collinear segments of the same type and the same neighbours so walls draw as long runs (at any angle)
   const out = [];
   const key = (s) => s.type + '|' + s.ids.join(',');
   const groups = new Map();
-  for (const s of segs) { const k = key(s) + (Math.abs(s.a[0] - s.b[0]) < 1e-6 ? '|v' + Math.round(s.a[0] * 1000) : Math.abs(s.a[1] - s.b[1]) < 1e-6 ? '|h' + Math.round(s.a[1] * 1000) : '|x' + Math.random()); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(s); }
+  for (const s of segs) {
+    let k;
+    if (Math.abs(s.a[0] - s.b[0]) < 1e-6) k = '|v' + Math.round(s.a[0] * 1000);
+    else if (Math.abs(s.a[1] - s.b[1]) < 1e-6) k = '|h' + Math.round(s.a[1] * 1000);
+    else {
+      // a slanting line: its direction (to a thousandth of a degree) and its distance from the origin (to the millimetre)
+      const l = dist(s.a, s.b), ux = (s.b[0] - s.a[0]) / l, uy = (s.b[1] - s.a[1]) / l;
+      k = '|x' + Math.round(Math.atan2(uy, ux) * 57295.78) + ':' + Math.round((s.a[0] * uy - s.a[1] * ux) * 1000);
+    }
+    k = key(s) + k;
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(s);
+  }
   for (const g of groups.values()) {
     g.sort((p, q) => (p.a[0] - q.a[0]) || (p.a[1] - q.a[1]));
     let cur = { ...g[0] };
@@ -691,6 +859,9 @@ function finishUnit(u) {
     };
   });
   u.nLevels = u.parts.length;
+  // the level the front door is on: declared (entryLevel, for a home entered from an access deck with rooms a flight up or down),
+  // else the first level that has a front door, else the lowest
+  if (u.entryLevel == null || !u.parts[u.entryLevel]) { const k = u.parts.findIndex((q) => q.doors.some((d) => d.b === 'out' && d.entry && !d.escape)); u.entryLevel = k < 0 ? 0 : k; }
   u.frame = boxRect(u.outlines);
   u.bbox = bbox(u.outline);
   u.roomById = new Map(u.rooms.map((r) => [r.id, r]));
@@ -769,7 +940,7 @@ export function resolveUnit(spec) {
     });
     u = finishUnit({
       id: spec.id, name: spec.name || spec.id, description: spec.description || '', occupants: spec.occupants ?? 1, households: spec.households ?? 1,
-      accessible: !!spec.accessible, stepFree: spec.stepFree, clearHeight: spec.clearHeight ?? null, floorToFloor: spec.floorToFloor ?? 3.6, sprinklered: spec.sprinklered !== false,
+      entryLevel: spec.entryLevel ?? null, accessible: !!spec.accessible, stepFree: spec.stepFree, clearHeight: spec.clearHeight ?? null, floorToFloor: spec.floorToFloor ?? 3.6, sprinklered: spec.sprinklered !== false,
       ...all, routes: flat(spec.routes), sightlines: flat(spec.sightlines), issues, spec, mirrored: false,
     });
   }
@@ -797,6 +968,47 @@ export function transformUnit(u, m) {
   });
 }
 
+/** Circulation that ties two structures together without being part of either. */
+const TIE_TYPES = new Set(['bridge', 'link']);
+/**
+ * The structures of a floor: the separate volumes its plate is drawn as. Plate polygons that share an edge (0.5 m or more) or overlap
+ * are one structure. A plate polygon that is all bridge or glazed link (space types `bridge` and `link`), or a core standing in a gap,
+ * is a TIE: it joins structures but belongs to none. Returns [{ id, polys, area, diag, bbox, ties: [indices of ties that touch it] }]
+ * with .ties = [{ polys, joins: [structure ids], kind: 'bridge' | 'core' }] on the array.
+ */
+export function structuresOf(plate, spaces = [], cores = []) {
+  const tieParts = spaces.filter((q) => TIE_TYPES.has(q.type)).flatMap((q) => q.parts), gapCores = cores.filter((c) => c.gap).map((c) => c.poly);
+  const covered = (pl, by) => { let a = 0; for (const q of by) a += overlapArea(pl, q); return a >= 0.9 * polyArea(pl); };
+  const kind = plate.map((pl) => (gapCores.length && covered(pl, gapCores) ? 'core' : tieParts.length && covered(pl, tieParts) ? 'bridge' : null));
+  const touch = (a, c) => sharedEdges(a, c, 0.02, 0.5).length > 0 || polysOverlap(a, c, 0.02);
+  const solid = plate.map((pl, i) => i).filter((i) => !kind[i]);
+  const comp = new Map();
+  let n = 0;
+  for (const i of solid) {
+    if (comp.has(i)) continue;
+    comp.set(i, n);
+    const q = [i];
+    while (q.length) { const k = q.pop(); for (const j of solid) if (!comp.has(j) && touch(plate[k], plate[j])) { comp.set(j, n); q.push(j); } }
+    n++;
+  }
+  const out = [];
+  for (let k = 0; k < n; k++) {
+    const polys = solid.filter((i) => comp.get(i) === k).map((i) => plate[i]);
+    out.push({ id: k, polys, area: polys.reduce((a, q) => a + polyArea(q), 0), diag: diameter(polys), bbox: bbox(polys.flat()), ties: [] });
+  }
+  const near = (a, c) => touch(a, c) || sharedEdges(a, c, 0.05, 0.3).length > 0;
+  out.ties = plate.map((pl, i) => (kind[i] ? { polys: [pl], kind: kind[i], joins: out.filter((st) => st.polys.some((q) => near(pl, q))).map((st) => st.id) } : null)).filter(Boolean);
+  out.ties.forEach((t, ti) => { for (const id of t.joins) out[id].ties.push(ti); });
+  /** The structure a point stands in (or the nearest, within `reach` metres), else -1. */
+  out.at = (pt, reach = 0.6) => {
+    for (const st of out) if (st.polys.some((q) => pointInPoly(pt, q))) return st.id;
+    let best = -1, bd = reach;
+    for (const st of out) for (const q of st.polys) for (let e = 0; e < q.length; e++) { const a = q[e], c = q[(e + 1) % q.length], l2 = (c[0] - a[0]) ** 2 + (c[1] - a[1]) ** 2; let t = l2 ? ((pt[0] - a[0]) * (c[0] - a[0]) + (pt[1] - a[1]) * (c[1] - a[1])) / l2 : 0; t = Math.max(0, Math.min(1, t)); const d = Math.hypot(pt[0] - a[0] - t * (c[0] - a[0]), pt[1] - a[1] - t * (c[1] - a[1])); if (d < bd) { bd = d; best = st.id; } }
+    return best;
+  };
+  return out;
+}
+
 const levelRange = (lv) => (Array.isArray(lv) ? [lv[0], lv[1] ?? lv[0]] : [lv ?? 0, lv ?? 0]);
 const _bCache = new WeakMap();
 /** Standard lift cars, internal width x depth in metres (see SCHEMA.md for sources). */
@@ -822,11 +1034,20 @@ function resolveSpace(s, T, where, issues, overrides, floorId) {
   return {
     id: s.id, type: s.type, T: T || {}, name: s.name || (s.suiteName && T ? `${s.suiteName}: ${T.label.toLowerCase()}` : T ? T.label : s.id), parts, area: parts.reduce((a, q) => a + polyArea(q), 0),
     bbox: bbox(parts.flat()), outdoor: cat === 'shared-outdoor', cat, note: s.note || null, walk: s.walk ?? !!(T && T.walk), landing: s.landing || null, nowall: s.wall === false,
-    planting: s.planting, host: s.host || null, isRect: parts.length === 1 && isRectPoly(parts[0]), label: lab,
+    planting: s.planting, host: s.host || null, isRect: parts.length === 1 && isRectAny(parts[0]), label: lab,
     open: open && cat === 'circulation', glazed: !!(s.glazed ?? (T && T.glazed)), covered: s.covered ?? null, why: s.why || null,
     loud: loudOf(s.loud, T), sleep: s.sleep ?? !!(T && T.sleep), buffer: s.buffer || s.acoustic || null, occupancy: s.occupancy ?? null, load: s.load ?? (T && T.load) ?? null,
     zone: s.zone || 'residents', sunny: s.sunny ?? null, guard: !!s.guard, suite: s.suite || null, habitable: s.habitable ?? null, accessible: !!s.accessible, toilets: s.toilets ?? null,
     destination: s.destination || null,
+    // space programming (programme.js): who the room serves and which programme room it is
+    // the two kinds of shared space (HOMES_SPEC.md): 'residents' (private to the people who live here, re-fitted by their vote) or 'open' (a local venue)
+    access: s.access ?? null,
+    enclosed: !!s.enclosed, serves: s.serves ?? null, use: s.use || null, affinity: s.affinity ?? null, programmeWhy: s.programmeWhy || null, rated: s.rated ?? null,
+    // phase H6 (abundance.js): an open room's basis ('demand' | 'abundance'), its venue (a services type or a catalogue id), count (whole
+    // standard venues) or capacity (catalogue units); compartment (its own fire compartment), clearHeight (declared, m), instance (one venue
+    // over several floors); servesOwn is the room's own serves, before the floor's or building's is inherited
+    basis: s.basis ?? null, venue: s.venue ?? null, count: s.count ?? null, capacity: s.capacity ?? null, compartment: !!s.compartment, clearHeight: s.clearHeight ?? null, instance: s.instance ?? null,
+    servesOwn: s.serves ?? null,
   };
 }
 
@@ -841,9 +1062,11 @@ export function resolveBuilding(b) {
     issues.push(...u.issues);
   }
   const defaultPlate = b.plate ? (isPoly(b.plate) ? [b.plate] : b.plate) : null;
-  const floors = flat(b.floors).map((fl) => {
+  const outerIssues = issues, outerOverrides = overrides;
+  // one floor type, resolved. Also used by floorView() to resolve a state that redraws the floor's rooms (issues then go to the caller's list).
+  const resolveFloorSpec = (fl, issues = outerIssues, overrides = outerOverrides) => {
     const where = `floor ${fl.id}`;
-    const plate = fl.plate ? (isPoly(fl.plate) ? [fl.plate] : fl.plate) : defaultPlate || [];
+    const plate = (fl.plate ? (isPoly(fl.plate) ? [fl.plate] : fl.plate) : defaultPlate || []).slice();
     if (!plate.length) issues.push({ rule: 'schema', where, msg: 'no plate outline (set building.plate or floor.plate)' });
     const [from, to] = levelRange(fl.levels);
     const every = Math.max(1, fl.every || 1);
@@ -856,11 +1079,13 @@ export function resolveBuilding(b) {
       return {
         id: c.id, kind: c.kind, name: c.name || (use === 'goods' ? 'Goods lift' : use === 'robot' ? 'Robot lift' : TYPES[c.kind]?.label) || c.kind, poly: c.shape, area: polyArea(c.shape), bbox: bbox(c.shape),
         cars: c.kind === 'lift' ? c.cars ?? 1 : 0, use, car, carName: c.kind === 'lift' ? (Array.isArray(c.car) ? 'custom' : c.car || (use === 'passenger' ? 'standard' : use)) : null,
-        evac: !!c.evac, through: !!c.through, refuge: !!c.refuge, lobby: !!c.lobby, final: c.final ?? null, cat: TYPES[c.kind]?.cat || 'overhead', T: TYPES[c.kind] || {},
+        evac: !!c.evac, through: !!c.through, refuge: !!c.refuge, lobby: !!c.lobby, final: c.final ?? null, gap: !!c.gap, isRect: isRectAny(c.shape), buffer: c.buffer || c.acoustic || null, cat: TYPES[c.kind]?.cat || 'overhead', T: TYPES[c.kind] || {},
       };
     });
     const suites = flat(fl.suites);
     const spaces = flat([fl.spaces, suites.map((q) => q.spaces)]).map((s) => resolveSpace(s, TYPES[s.type], where, issues, overrides, fl.id));
+    // defaults a floor or the building may give its rooms: who they serve, and a stated reason for a size the programme would not choose
+    for (const s of spaces) { if (s.access == null && s.cat === 'commons') s.access = fl.access ?? null; if (s.serves == null) s.serves = fl.serves ?? b.serves ?? null; if (!s.programmeWhy) s.programmeWhy = fl.programmeWhy || b.programmeWhy || null; if (s.rated == null) s.rated = fl.ratedCorridors ?? b.ratedCorridors ?? null; }
     const seenIds = new Map();
     for (const x of [...spaces.map((q) => ['space', q.id]), ...cores.map((q) => ['core', q.id])]) {
       if (seenIds.has(x[1])) issues.push({ rule: 'id-collision', where, msg: `the id "${x[1]}" is used by a ${seenIds.get(x[1])} and a ${x[0]}; doors and windows could not tell them apart. Rename one.` });
@@ -874,8 +1099,23 @@ export function resolveBuilding(b) {
       const m = placementT(base.frame, pl);
       const whole = transformUnit(base, m);
       const u = unitPart(whole, part);
-      return { index, unit: u, whole, base, part, m, outline: u.outline, label: pl.label || `${base.id}${index + 1}`, at: pl.at || [0, 0], key: `${base.id}@${round((pl.at || [0, 0])[0], 2)},${round((pl.at || [0, 0])[1], 2)}/${pl.rot || 0}/${pl.mirror || ''}` };
+      // how far the home is turned off the square of the sheet (-45 to 45 degrees): labels and stairs inside it are drawn along its own axes
+      const rot = (((pl.rot || 0) % 360) + 360) % 360;
+      let tilt = ((rot % 90) + 90) % 90; if (tilt > 45) tilt -= 90; if (Math.abs(tilt) < 1e-6) tilt = 0;
+      return { index, unit: u, whole, base, part, m, outline: u.outline, label: pl.label || `${base.id}${index + 1}`, at: pl.at || [0, 0], rot, tilt, isEntry: part === base.entryLevel,
+        key: `${base.id}@${round((pl.at || [0, 0])[0], 2)},${round((pl.at || [0, 0])[1], 2)}/${round(rot, 3)}/${pl.mirror || ''}` };
     }).filter(Boolean);
+    // a core in a gap between segments of the building (a stair and lifts between two bars of a crescent): it stands outside every
+    // plate polygon and touches one, or is declared gap: true. It becomes a piece of the plate of its own, so it is built, counted and drawn.
+    const gapPolys = [];
+    for (const c of cores) {
+      const out = areaOutside(c.poly, plate);
+      if (out < 0.95 * c.area) continue;
+      const touches = plate.some((pl) => sharedEdges(c.poly, pl, 0.02, 0.3).length || pl.some((q) => c.poly.some((v) => dist(q, v) < 0.02)));
+      if (c.gap || touches) { c.gap = true; gapPolys.push(c.poly); }
+    }
+    const basePlate = plate;
+    if (gapPolys.length) plate.push(...gapPolys);
     const regionPolys = new Map();
     for (const s of spaces) regionPolys.set(s.id, s.parts);
     for (const c of cores) regionPolys.set(c.id, [c.poly]);
@@ -891,20 +1131,24 @@ export function resolveBuilding(b) {
     for (const s of spaces) for (const it of furniture) if (it.room === s.id && (it.lib.loud || 0) > s.loud) { s.loud = it.lib.loud; s.loudBecause = it.kind; }
     const regions = [
       ...spaces.filter((s) => s.cat !== 'void').map((s) => ({
-        id: s.id, polys: s.parts, outdoor: s.outdoor, nowall: s.nowall, walk: s.walk && !s.T.protectedLobby,
-        group: s.walk && s.cat === 'circulation' && !s.T.protectedLobby ? 'walk:' + (s.landing || '') + (s.open ? ':open' : '') : null,
+        id: s.id, polys: s.parts, outdoor: s.outdoor, nowall: s.nowall, walk: s.walk && !s.T.protectedLobby && !s.enclosed, openAir: !!(s.open || s.outdoor),
+        // walk spaces of one group run into each other with no line between; an enclosed one (enclosed: true) is its own group and gets walls
+        group: s.walk && s.cat === 'circulation' && !s.T.protectedLobby && !s.enclosed ? 'walk:' + (s.landing || '') + (s.open ? ':open' : '') : null,
       })),
       ...cores.map((c) => ({ id: c.id, polys: [c.poly] })),
       ...placed.map((p) => ({ id: 'unit:' + p.index, polys: [p.outline], unit: true })),
     ];
     const walls = buildWalls(regions, opens);
+    void basePlate;
     return {
+      structures: structuresOf(plate, spaces, cores),
       id: fl.id, name: fl.name || fl.id, kind: fl.use || (placed.length ? 'dwelling' : 'commons'), from, to, every, levelList, n: levelList.length, height: fl.height ?? 3.6,
       roof: !!fl.roof, plate, plateArea: plate.reduce((a, p) => a + polyArea(p), 0), bbox: bbox(plate.flat().length ? plate.flat() : [[0, 0], [1, 1]]),
       cores, spaces, units: placed, doors, opens, windows, furniture, walls, notes: flat([fl.notes, suites.map((q) => q.notes)]), description: fl.description || '', spec: fl,
       sightlines: flat(fl.sightlines), acoustic: fl.acoustic || fl.buffer || null, variants: flat(fl.overrides), states: flat(fl.states),
     };
-  });
+  };
+  const floors = flat(b.floors).map((fl) => resolveFloorSpec(fl));
   // levels, bottom to top
   const levels = [];
   for (const fl of floors) for (const l of fl.levelList) levels.push({ level: l, floor: fl });
@@ -927,7 +1171,9 @@ export function resolveBuilding(b) {
     routes: flat(b.routes), issues, spec: b, minOutdoorDepth: b.minOutdoorDepth ?? 2.4, residentsDeclared: b.residents ?? null, storeysDeclared: b.storeys ?? null,
     civic: !!b.civic, children: !!b.children, overrides, sections, neighbours: flat(b.neighbours), destinations: flat(b.destinations), sprinklered: b.sprinklered !== false,
     bbox: bbox(allPts.length ? allPts : [[0, 0], [1, 1]]), sides: b.sides || null,
+    cohort: b.cohort || null, neighbourhoods: flat(b.neighbourhoods).map((n) => ({ ...n, levels: levelRange(n.levels) })), catchment: b.catchment ?? null, audience: b.audience ?? null,
   };
+  model.resolveFloor = resolveFloorSpec;
   model.schedule = computeSchedule(model);
   _bCache.set(b, model);
   return model;
@@ -948,8 +1194,21 @@ export function floorView(model, floorId, { level = null, state = null } = {}) {
   if (state != null) picks.push(...fl.states.filter((v) => v.id === state));
   if (!picks.length) return fl;
   let out = { ...fl, spaces: fl.spaces.map((q) => ({ ...q })), furniture: fl.furniture.slice(), notes: fl.notes.slice(), variant: picks.map((v) => v.name || v.id).filter(Boolean).join(', ') };
+  // a state that redraws the rooms (the yearly re-fit moves walls): `spaces` given as a LIST of space(...) replaces the floor's spaces, and
+  // doors, windows, furniture, notes and suites given beside it replace theirs. The floor is resolved again, so walls, doors and labels are
+  // those of the state. Cores, units, the plate and the levels stay. The validator checks the state's commons area against the type's (state-area).
+  const redraw = picks.find((v) => Array.isArray(v.spaces));
+  if (redraw && model.resolveFloor) {
+    const stateIssues = [];
+    const keep = (k) => (redraw[k] !== undefined ? redraw[k] : fl.spec[k]);
+    const re = model.resolveFloor({ ...fl.spec, spaces: redraw.spaces, doors: keep('doors'), windows: keep('windows'), furniture: keep('furniture'), notes: keep('notes'), suites: redraw.suites !== undefined ? redraw.suites : [], sightlines: keep('sightlines') }, stateIssues, []);
+    out = { ...re, variants: fl.variants, states: fl.states, spec: fl.spec, variant: out.variant, stateIssues, redrawn: true };
+    if (redraw.description) out.description = redraw.description;
+    picks.splice(picks.indexOf(redraw), 1);
+  }
   for (const v of picks) {
-    if (v.name) out.name = v.name;
+    const isState = fl.states.includes(v);
+    if (v.name && !isState) out.name = v.name; // a state's name labels the state, not the floor
     if (v.description) out.description = v.description;
     const named = Object.keys(v.spaces || {});
     for (const sp of out.spaces) if (v.spaces && v.spaces[sp.id]) for (const k of ['name', 'note', 'host']) if (v.spaces[sp.id][k] != null) sp[k] = v.spaces[sp.id][k];
@@ -965,7 +1224,8 @@ export function floorView(model, floorId, { level = null, state = null } = {}) {
 
 /** The area schedule. Everything here is computed from geometry; nothing is typed. */
 export function computeSchedule(model) {
-  const zero = () => ({ private: 0, 'private-outdoor': 0, commons: 0, 'shared-outdoor': 0, circulation: 0, overhead: 0, void: 0, openCirculation: 0, pv: 0 });
+  // commonsResidents / commonsOpen: the two declared kinds of shared space (access on a commons room); what is left of `commons` is undeclared
+  const zero = () => ({ private: 0, 'private-outdoor': 0, commons: 0, 'shared-outdoor': 0, circulation: 0, overhead: 0, void: 0, openCirculation: 0, pv: 0, commonsResidents: 0, commonsOpen: 0 });
   const floors = [], unitRows = new Map(), spaceRows = [];
   const total = { ...zero(), plate: 0, gia: 0, unassigned: 0 };
   let households = 0, residents = 0;
@@ -974,7 +1234,7 @@ export function computeSchedule(model) {
     for (const p of fl.units) {
       a.private += p.base.partPrivate[p.part];
       a['private-outdoor'] += p.base.partOutdoor[p.part];
-      if (p.part !== 0) continue; // a home on several levels is counted once, where its front door is
+      if (!p.isEntry) continue; // a home on several levels is counted once, where its front door is
       const row = unitRows.get(p.base.id) || { id: p.base.id, name: p.base.name, count: 0, private: p.base.privateArea, outdoor: p.base.outdoorArea, occupants: p.base.occupants, accessible: p.base.accessible, levels: p.base.nLevels };
       row.count += fl.n * p.base.households;
       unitRows.set(p.base.id, row);
@@ -985,7 +1245,9 @@ export function computeSchedule(model) {
       a[s.cat] += s.area;
       if (s.open) a.openCirculation += s.area;
       if (s.type === 'pv') a.pv += s.area;
-      spaceRows.push({ floor: fl.id, floorName: fl.name, id: s.id, name: s.name, type: s.type, cat: s.cat, area: s.area, n: fl.n, open: s.open, why: s.why, from: fl.from });
+      if (s.cat === 'commons' && s.access === 'residents') a.commonsResidents += s.area;
+      if (s.cat === 'commons' && s.access === 'open') a.commonsOpen += s.area;
+      spaceRows.push({ floor: fl.id, floorName: fl.name, id: s.id, name: s.name, type: s.type, cat: s.cat, area: s.area, n: fl.n, open: s.open, why: s.why, from: fl.from, access: s.cat === 'commons' ? s.access : null });
     }
     for (const c of fl.cores) {
       a[c.cat] += c.area;
@@ -998,24 +1260,28 @@ export function computeSchedule(model) {
     const open = a['private-outdoor'] + a['shared-outdoor'] + a.void;
     const gia = fl.roof ? assigned : Math.max(0, plate - open);
     const unassigned = fl.roof ? 0 : gia - assigned;
-    floors.push({ id: fl.id, name: fl.name, from: fl.from, to: fl.to, every: fl.every, n: fl.n, height: fl.height, plate, gia, unassigned, ...a, units: fl.units.filter((p) => p.part === 0).length });
+    floors.push({ id: fl.id, name: fl.name, from: fl.from, to: fl.to, every: fl.every, n: fl.n, height: fl.height, plate, gia, unassigned, ...a, units: fl.units.filter((p) => p.isEntry).length });
     for (const k of Object.keys(a)) total[k] += a[k] * fl.n;
     total.plate += plate * fl.n; total.gia += gia * fl.n; total.unassigned += unassigned * fl.n;
   }
   const site = model.outdoor.reduce((s, o) => s + o.area, 0);
   total['shared-outdoor'] += site;
+  // gia keeps the roofed open-air galleries and decks (slab the building has to build); enclosed is gia without them
+  total.enclosed = total.gia - total.openCirculation;
   for (const o of model.outdoor) spaceRows.push({ floor: 'site', floorName: 'Site', id: o.id, name: o.name, type: o.type, cat: 'shared-outdoor', area: o.area, n: 1, from: 0 });
   const H = Math.max(1, households), R = Math.max(1, residents);
   const gardens = total['shared-outdoor'] - total.pv;
   return {
     floors, units: [...unitRows.values()], spaces: spaceRows, total, households, residents, siteOutdoor: site, overrides: model.overrides,
+    tiered: total.commonsResidents + total.commonsOpen > 0,
     plateMax: model.floors.reduce((m, f) => Math.max(m, f.plateArea), 0),
     perHousehold: {
-      private: total.private / H, commons: total.commons / H, privateOutdoor: total['private-outdoor'] / H, sharedOutdoor: total['shared-outdoor'] / H,
+      private: total.private / H, commons: total.commons / H, commonsResidents: total.commonsResidents / H, commonsOpen: total.commonsOpen / H, privateOutdoor: total['private-outdoor'] / H, sharedOutdoor: total['shared-outdoor'] / H,
       gardens: gardens / H, pv: total.pv / H, openCirculation: total.openCirculation / H,
       outdoor: (total['private-outdoor'] + gardens) / H, circulation: total.circulation / H, overhead: (total.overhead + total.unassigned) / H, gia: total.gia / H,
+      enclosed: total.enclosed / H,
     },
-    perPerson: { gia: total.gia / R, private: total.private / R, commons: total.commons / R },
+    perPerson: { gia: total.gia / R, enclosed: total.enclosed / R, private: total.private / R, commons: total.commons / R },
     netToGross: total.gia ? (total.private + total.commons) / total.gia : 0,
   };
 }

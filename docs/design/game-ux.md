@@ -205,7 +205,7 @@ The thirteen presets in `src/presets.js` and their three group headings become o
 
 | # | Card | Split | From |
 |---|---|---|---|
-| 1 | Everyone on the California coast | one city | `big-sur` |
+| 1 | Everyone on the California coast | one city | `san-francisco` |
 | 2 | Two cities, one bay | 55 / 45, close enough to merge | `bay-spillover` |
 | 3 | Coast, Rockies, Baja | 40 / 35 / 25 | `coast-rockies-baja` |
 | 4 | Four corners | four cities in proportion to today's census regions | new; shares to be read from the Census at build time (the mock's 17 / 21 / 38 / 24 are approximate) |

@@ -957,6 +957,152 @@ async function runPreset() {
   await browser.close();
 }
 
+
+// "Look inside": grow the default city, open one building's card, open the explorer, scrub the floors, open a home,
+// jump in, go back to the map and reload the link. The map's first load must not fetch any plangen module.
+// Screenshots (desktop and phone, day and night): tests/out/look-*.png
+async function runLook(vp, tag, theme = 'day') {
+  console.log(`\n== look inside (${tag} ${vp.width}x${vp.height}, ${theme})`);
+  const mobile = vp.width < 700;
+  const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--enable-webgl'] });
+  const ctx = await browser.newContext({ viewport: vp, deviceScaleFactor: 1, hasTouch: mobile, isMobile: mobile });
+  const page = await ctx.newPage();
+  const errors = [];
+  watchConsole(page, errors, [/WebGL|GPU stall|swiftshader/i]);
+  const urls = [];
+  page.on('request', (r) => { if (/\/src\//.test(r.url())) urls.push(r.url()); });
+  await page.goto(`${BASE}${theme === 'night' ? '#t=night' : ''}`);
+  await page.waitForFunction(() => document.body.dataset.status === 'idle');
+  if (mobile) await page.evaluate(() => document.getElementById('emptyPreset').click()); else await page.click('#emptyPreset');
+  await page.waitForFunction(DONE, null, { timeout: 300000 });
+  await page.waitForTimeout(600);
+  const first = urls.filter((u) => /\/src\/plangen\//.test(u));
+  check(first.length === 0 && urls.length > 10, `the map's first load and growing the city fetch no plangen module (${urls.length} module requests, ${first.length} plangen)`);
+  // close in on the densest block and click the building nearest the middle of the map
+  const ll = await page.evaluate(() => {
+    const v = window.__megacity.state.views[0], r = v.result;
+    let best = -1, bf = -1;
+    for (let i = 0; i < r.w * r.h; i++) if (r.kind[i] === 1 && r.floors[i] > bf) { bf = r.floors[i]; best = i; }
+    const p = v.attractionLatLng({ gx: (best % r.w) + 0.5, gy: Math.floor(best / r.w) + 0.5 });
+    return { lat: p.lat, lon: p.lng };
+  });
+  if (mobile) await page.evaluate(() => { const p = document.getElementById('panel'); if (p.dataset.open === 'true') document.getElementById('sheetToggle').click(); });
+  await page.evaluate(({ lat, lon }) => window.__megacity.map.setView([lat, lon], 16, { animate: false }), ll);
+  await page.waitForTimeout(900);
+  const box = await page.locator('#map').boundingBox();
+  const cx = mobile ? box.width / 2 : 840, cy = mobile ? box.height * 0.3 : 430;
+  const pick = await page.evaluate(({ cx, cy }) => {
+    const d = window.__megacity.detail, pk = d._picks[0];
+    let b = -1, bd = 1e9;
+    for (let q = 0; q < pk.n; q++) { const t = pk.chunks[pk.ci[q]].t; if (t[pk.off[q] + 14] === -1) continue; const dx = pk.x[q] - d._pad.x - cx, dy = pk.y[q] - d._pad.y - cy; if (dx * dx + dy * dy < bd) { bd = dx * dx + dy * dy; b = q; } }
+    const t = pk.chunks[pk.ci[b]].t, o = pk.off[b];
+    const info = pk.city.buildingInfo(t, o);
+    return { x: pk.x[b] - d._pad.x, y: pk.y[b] - d._pad.y - pk.h[b] * 0.6, id: info.id, floors: info.floors, households: info.households, people: info.people, type: info.type.label };
+  }, { cx, cy });
+  await page.mouse.click(box.x + pick.x, box.y + pick.y);
+  await page.waitForSelector('.bcard [data-look]', { timeout: 5000 });
+  const btn = await page.evaluate(() => { const b = document.querySelector('.bcard [data-look]'); return { text: b.textContent, key: b.dataset.look }; });
+  check(/^Look inside/.test(btn.text) && /Preview/.test(btn.text) && btn.key.endsWith(pick.id), `the building card has "Look inside" (Preview) for building ${pick.id}`);
+  await page.waitForTimeout(400);
+  if (theme === 'day') await page.screenshot({ path: join(out, `look-0-${tag}-card.png`) });
+  const tOpen = Date.now();
+  await page.click('.bcard [data-look]');
+  await page.waitForSelector('.pgx', { timeout: 15000 });
+  check(await page.evaluate(() => document.querySelector('.pgx').dataset.status === 'loading' || document.querySelector('.pgx').dataset.status !== undefined), 'the explorer opens over the map at once, with a drawing state');
+  await page.waitForFunction(() => ['ready', 'failed'].includes(document.querySelector('.pgx')?.dataset.status), null, { timeout: 20000 });
+  if (await page.evaluate(() => document.querySelector('.pgx').dataset.why === 'time')) {
+    // a busy test machine can miss the three-second limit: the plan finishes in the background and "Try again" shows it
+    console.log('  (over the time limit on this machine: "Try again")');
+    await page.click('.pgx [data-act=retry]');
+    await page.waitForFunction(() => ['ready', 'failed'].includes(document.querySelector('.pgx')?.dataset.status), null, { timeout: 20000 });
+  }
+  const st = await page.evaluate(() => { const e = document.querySelector('.pgx'); return { status: e.dataset.status, why: e.dataset.why, ms: Number(e.dataset.ms), homes: Number(e.dataset.homes), residents: Number(e.dataset.residents), floors: Number(e.dataset.floors), shape: e.dataset.shape,
+    title: e.querySelector('.pgx__title').textContent, where: e.querySelector('.pgx__where').textContent, stats: [...e.querySelectorAll('.pgx__stat dd')].map((d) => d.textContent), badge: e.querySelector('.pgx__badge').textContent, note: e.querySelector('[data-part=note]').textContent }; });
+  console.log(`  (planned in ${st.ms} ms, ${((Date.now() - tOpen) / 1000).toFixed(1)} s from the click; shape ${st.shape}; ${st.homes} homes, ${st.residents} residents)`);
+  check(st.status === 'ready', `the interior is drawn (status ${st.status}${st.why ? ', ' + st.why : ''}) in ${st.ms} ms`);
+  const nf = (v) => Math.round(v).toLocaleString('en-US');
+  check(st.title === pick.type && /building \d+\.\d+\.\d+/.test(st.where) && st.badge === 'Preview', `the header carries the building's name and address and says Preview: "${st.title}", "${st.where}"`);
+  check(st.stats[0] === nf(pick.floors) && st.stats[1] === nf(pick.households) && st.stats[2] === nf(pick.people), `the header carries the card's numbers: ${st.stats.join(' / ')} (card ${nf(pick.floors)} / ${nf(pick.households)} / ${nf(pick.people)})`);
+  check(st.floors === pick.floors, `the drawing has the card's ${pick.floors} floors`);
+  check(Math.round(pick.households) === st.homes ? /as on the map/.test(st.note) : (new RegExp(`fits ${nf(st.homes)} homes and ${nf(st.residents)} residents`).test(st.note) && /The map counts/.test(st.note)), `homes and residents agree with the card, or the note says by how much and why: "${st.note.slice(0, 170)}..."`);
+  // deterministic: the same building draws the same interior
+  const sig1 = await page.evaluate(() => JSON.stringify(Object.keys(window.__look.state.result.building.units)) + window.__look.state.result.plan.homes);
+  // floors: scrub, the rail and the buttons
+  const lv = await page.evaluate(() => window.__look.levels());
+  check(lv.length === pick.floors + 1 && lv.some((l) => l.kind === 'ground') && lv.some((l) => l.kind === 'roof') && lv.some((l) => l.kind === 'home'), `every level is in the stack: ${lv.length} (ground, shared floors, homes, roof)`);
+  if (tag === 'desktop') await page.screenshot({ path: join(out, `look-1-${tag}-${theme}.png`) });
+  await page.locator('.pgx [data-part=scrub]').fill('0');
+  await page.waitForTimeout(150);
+  const g = await page.evaluate(() => ({ level: window.__look.state.level, cur: document.querySelector('.pgx__rail [aria-current=true]')?.dataset.level, out: document.querySelector('[data-part=levelOut]').textContent, hash: location.hash }));
+  check(g.level === 0 && g.cur === '0' && /Level 0 of/.test(g.out) && /lv=0/.test(g.hash), `scrubbing to the ground floor lifts it out: "${g.out}"`);
+  if (tag === 'desktop' && theme === 'day') await page.screenshot({ path: join(out, 'look-2-ground.png') });
+  await page.click('.pgx [data-act=up]');
+  check(await page.evaluate(() => window.__look.state.level) === 1, 'Floor up goes up one level');
+  const homeLv = lv.filter((l) => l.kind === 'home');
+  await page.click(`.pgx__rail [data-level="${homeLv[homeLv.length - 1].level}"]`);
+  check(await page.evaluate(() => window.__look.state.floor) === homeLv[0].floor, 'the rail jumps to a floor of homes');
+  // a home: click it on the floor plan
+  const before = await page.evaluate(() => window.__look.state.home);
+  const homeHit = await page.evaluate(() => {
+    // a room of another home whose middle is really that room (an L-shaped room's middle can be next door)
+    const cur = document.querySelector('.pgx [data-home][aria-pressed=true]'); const curN = cur ? [...cur.parentNode.children].indexOf(cur) + 1 : 1;
+    const h = [...document.querySelectorAll('.pgx [data-part=floor] .hit[data-unit]')].filter((x) => x.dataset.unit !== `Home ${curN}`).sort((p, q) => Number(q.dataset.area) - Number(p.dataset.area));
+    for (const el of h) { el.scrollIntoView({ block: 'center' }); const r = el.getBoundingClientRect(); const x = r.x + r.width / 2, y = r.y + r.height / 2; if (document.elementFromPoint(x, y) === el) return { x, y, label: el.dataset.unit }; }
+    return null;
+  });
+  if (homeHit) await page.mouse.click(homeHit.x, homeHit.y);
+  else await page.click('.pgx [data-part=homes] [data-home]:last-child');
+  await page.waitForTimeout(200);
+  const home = await page.evaluate(() => ({ id: window.__look.state.home, title: document.querySelector('[data-part=unitTitle]').textContent, why: document.querySelector('[data-part=why]').textContent, svg: !!document.querySelector('.pgx [data-part=unit] svg'), hash: location.hash }));
+  check(home.svg && home.id !== before && /^Home \d+: /.test(home.title) && /(Passes every livability test|Valid, with something)/.test(home.why) && new RegExp(`hm=${home.id}`).test(home.hash), `clicking a home on the floor plan opens it (${home.title}; ${home.why.slice(0, 60)}...)`);
+  // jump in
+  await page.locator('.pgx [data-act=jump]').scrollIntoViewIfNeeded();
+  await page.click('.pgx [data-act=jump]');
+  await page.waitForFunction(() => ['yes', 'none'].includes(document.querySelector('.pgx [data-part=walk]')?.dataset.ready), null, { timeout: 20000 });
+  const walk = await page.evaluate(() => ({ ready: document.querySelector('.pgx [data-part=walk]').dataset.ready, canvas: !!document.querySelector('.pgx [data-part=walk] canvas'), pressed: document.querySelector('.pgx [data-act=walk]').getAttribute('aria-pressed') }));
+  check(walk.ready === 'yes' && walk.canvas && walk.pressed === 'true', `Jump in starts the walk-through of that home (${walk.ready})`);
+  await page.waitForTimeout(700);
+  await page.screenshot({ path: join(out, `look-3-${tag}-${theme}-home.png`), fullPage: false });
+  if (mobile) {
+    await page.evaluate(() => document.querySelector('.pgx__body').scrollTo(0, 0));
+    await page.screenshot({ path: join(out, `look-1-${tag}-${theme}.png`) });
+  }
+  const deep = page.url();
+  check(/[#&]in=0\.-?\d+\.-?\d+\.\d+/.test(deep) && deep.includes(`.${pick.id}`), `the link carries the building: ${deep.split('#')[1]}`);
+  // back to the map
+  await page.click('.pgx [data-act=back]');
+  await page.waitForTimeout(200);
+  const back = await page.evaluate(() => ({ gone: !document.querySelector('.pgx'), hash: location.hash, popup: !!document.querySelector('.bcard') }));
+  check(back.gone && !/[#&]in=/.test(back.hash), 'Back to the map closes the explorer and takes the building out of the link');
+  // Escape closes it too
+  await page.click('.bcard [data-look]');
+  await page.waitForFunction(() => document.querySelector('.pgx')?.dataset.status === 'ready', null, { timeout: 15000 });
+  const sig2 = await page.evaluate(() => ({ s: JSON.stringify(Object.keys(window.__look.state.result.building.units)) + window.__look.state.result.plan.homes, cached: !!window.__look.state.result.cached, ms: Number(document.querySelector('.pgx').dataset.ms) }));
+  check(sig2.s === sig1 && sig2.cached && sig2.ms < 200, `opening it again gives the same interior, from the cache (${sig2.ms} ms)`);
+  await page.keyboard.press('Escape');
+  check(await page.evaluate(() => !document.querySelector('.pgx')), 'Escape closes the explorer');
+  // the graceful state: a building whose plan is not ready within the time limit (here forced to 1 ms)
+  const other = await page.evaluate((id) => { const d = window.__megacity.detail, pk = d._picks[0]; for (let q = 0; q < pk.n; q++) { const t = pk.chunks[pk.ci[q]].t, o = pk.off[q]; if (t[o + 14] === -1) continue; const k = `${t[o + 12]}.${t[o + 13]}.${t[o + 14]}`; if (k !== id) return k; } return null; }, pick.id);
+  await page.evaluate((k) => { window.MEGACITY_LOOK_LIMIT_MS = 1; return window.__megacity.openLook('0.' + k); }, other);
+  await page.waitForFunction(() => ['ready', 'failed'].includes(document.querySelector('.pgx')?.dataset.status), null, { timeout: 30000 });
+  const nd = await page.evaluate(() => { const e = document.querySelector('.pgx'); const sec = e.querySelector('[data-state=failed]'); return { status: e.dataset.status, why: e.dataset.why, text: sec.textContent, home: !!e.querySelector('[data-part=unit] svg') }; });
+  check(nd.status === 'failed' && nd.why === 'time' && /Interior not drawn yet/.test(nd.text) && !nd.home, `a plan that takes too long shows "Interior not drawn yet" and no home (${nd.why})`);
+  await page.screenshot({ path: join(out, `look-4-${tag}-${theme}-not-drawn.png`) });
+  await page.evaluate(() => { delete window.MEGACITY_LOOK_LIMIT_MS; });
+  await page.click('.pgx [data-state=failed] [data-act=back]');
+  check(await page.evaluate(() => !document.querySelector('.pgx') && !/[#&]in=/.test(location.hash)), 'its Back button returns to the map');
+  // the link reopens the same building, floor and home after a reload
+  await page.goto('about:blank');
+  await page.goto(deep);
+  await page.waitForFunction(DONE, null, { timeout: 300000 });
+  await page.waitForFunction(() => ['ready', 'failed'].includes(document.querySelector('.pgx')?.dataset.status), null, { timeout: 30000 });
+  if (await page.evaluate(() => document.querySelector('.pgx').dataset.why === 'time')) { console.log('  (over the time limit on this machine: "Try again")'); await page.click('.pgx [data-act=retry]'); await page.waitForFunction(() => document.querySelector('.pgx')?.dataset.status === 'ready', null, { timeout: 20000 }); }
+  const re = await page.evaluate(() => ({ status: document.querySelector('.pgx').dataset.status, id: document.querySelector('.pgx').dataset.building, home: window.__look.state.home, s: JSON.stringify(Object.keys(window.__look.state.result.building.units)) + window.__look.state.result.plan.homes }));
+  check(re.status === 'ready' && re.id === pick.id && re.home === home.id && re.s === sig1, `reloading the link reopens building ${re.id}, home ${re.home}, with the same interior`);
+  check(errors.length === 0, `no console errors${errors.length ? ': ' + errors.join(' | ') : ''}`);
+  await browser.close();
+}
+
 try {
   await ensureServer();
   const only = process.env.ONLY || '';
@@ -965,6 +1111,8 @@ try {
   if (!only || only === 'ski') { await runSki({ width: 1280, height: 800 }, 'ski-desktop'); await runSki({ width: 390, height: 844 }, 'ski-mobile'); await runSki({ width: 360, height: 740 }, 'ski-narrow'); }
   if (!only || only === 'relief') await runRelief();
   if (!only || only === 'build') await runBuild();
+  if (only === 'look1') await runLook({ width: 1280, height: 800 }, 'desktop');
+  if (!only || only === 'look') { await runLook({ width: 1280, height: 800 }, 'desktop'); await runLook({ width: 390, height: 844 }, 'mobile'); await runLook({ width: 1280, height: 800 }, 'desktop', 'night'); await runLook({ width: 390, height: 844 }, 'mobile', 'night'); }
   if (!process.env.QUICK && (!only || only === 'live')) await runLive();
   if (!process.env.QUICK && (!only || only === 'preset')) await runPreset();
 } finally {

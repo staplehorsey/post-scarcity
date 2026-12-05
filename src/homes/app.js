@@ -1,10 +1,12 @@
 // Reference Homes page. Lists whatever buildings/index.js registers, one tab each, and for each:
 // the exploded view, the section with clickable floors, floor plans, unit plans, the computed
 // area schedule and the validator's findings. No build step; relative paths only.
-import { buildings } from './buildings/index.js';
+import { buildings, broken } from './buildings/index.js';
 import { PLAN_CSS, renderUnit, renderFloor, renderSection, renderAxon, renderSchedule, renderSun, routeStops } from './plan.js';
-import { validateBuilding } from './validate.js';
+import { validateBuilding, voteOf } from './validate.js';
+import { tierHtml } from './tiers.js';
 import { resolveBuilding, fmtM2, fmtSqft, PRIVATE_TARGET, COMMONS_TARGET } from './schema.js';
+import { programmeReport, programmeHtml } from './programme.js';
 
 const $ = (sel, el = document) => el.querySelector(sel);
 const h = (html) => { const t = document.createElement('template'); t.innerHTML = html.trim(); return t.content.firstElementChild; };
@@ -199,7 +201,7 @@ function toggle(label, pressed, onChange, title) {
 function picker(items, current, onPick, label) {
   const wrap = h(`<div class="pick" role="group" aria-label="${esc(label)}"></div>`);
   for (const it of items) {
-    const b = h(`<button class="btn" type="button" aria-pressed="${it.id === current}" data-id="${esc(it.id)}">${esc(it.label)}</button>`);
+    const b = h(`<button class="btn" type="button" aria-pressed="${it.id === current}" data-id="${esc(it.id)}"${it.title ? ` title="${esc(it.title)}"` : ''}>${esc(it.label)}${it.badge ? ` <span class="vote-badge">${esc(it.badge)}</span>` : ''}</button>`);
     b.addEventListener('click', () => { for (const q of wrap.children) q.setAttribute('aria-pressed', q === b); onPick(it.id); });
     wrap.appendChild(b);
   }
@@ -210,7 +212,7 @@ function picker(items, current, onPick, label) {
 // ---------------------------------------------------------------- one building
 function buildPanel(b) {
   const model = resolveBuilding(b);
-  const { errors, warnings, metrics, sun: sunResult } = validateBuilding(b);
+  const { errors, warnings, metrics, sun: sunResult, tiers } = validateBuilding(b);
   const starts = [];
   const sch = model.schedule;
   const el = h('<div></div>');
@@ -236,11 +238,13 @@ function buildPanel(b) {
       <p class="desc">${esc(model.description)}</p>
       <dl class="facts">
         ${model.civic ? `<div><dt>A civic building</dt><dd>${fmtM2(sch.total.commons, 0)} m²<small>${fmtSqft(sch.total.commons)} sq ft of rooms for the district, outside the household budgets</small></dd></div>
-        <div><dt>Enclosed gross</dt><dd>${fmtM2(sch.total.gia, 0)} m²<small>${fmtSqft(sch.total.gia)} sq ft on ${model.levels.length} levels · net to gross ${(sch.netToGross * 100).toFixed(0)}%</small></dd></div>` : `<div><dt>Homes</dt><dd>${sch.households}<small>${sch.residents} people on ${model.levels.length} levels</small></dd></div>
+        <div><dt>Gross floor area</dt><dd>${fmtM2(sch.total.gia, 0)} m²<small>${fmtSqft(sch.total.gia)} sq ft on ${model.levels.length} levels${sch.total.openCirculation > 0.5 ? `, ${fmtM2(sch.total.enclosed, 0)} m² of it enclosed` : ''} · net to gross ${(sch.netToGross * 100).toFixed(0)}%</small></dd></div>` : `<div><dt>Homes</dt><dd>${sch.households}<small>${sch.residents} people on ${model.levels.length} levels</small></dd></div>
         <div><dt>Private, per household</dt><dd>${fmtM2(sch.perHousehold.private)} m²<small>${fmtSqft(sch.perHousehold.private)} sq ft · ${verdict(pOk)}</small></dd></div>
-        <div><dt>Shared rooms, per household</dt><dd>${fmtM2(sch.perHousehold.commons)} m²<small>${fmtSqft(sch.perHousehold.commons)} sq ft · ${verdict(cOk)}</small></dd></div>
+        <div><dt>Shared rooms, per household</dt><dd>${fmtM2(sch.perHousehold.commons)} m²<small>${fmtSqft(sch.perHousehold.commons)} sq ft · ${verdict(cOk)}${tiers.declared && tiers.perHousehold ? ` · residents’ ${fmtM2(tiers.perHousehold.residents)} + open ${fmtM2(tiers.perHousehold.open)}` : ''}</small></dd></div>
         <div><dt>Terraces and gardens, per household</dt><dd>${fmtM2(sch.perHousehold.outdoor)} m²<small>${fmtSqft(sch.perHousehold.outdoor)} sq ft, on top of the rule</small></dd></div>
-        <div><dt>Enclosed gross, per household</dt><dd>${fmtM2(sch.perHousehold.gia)} m²<small>${fmtSqft(sch.perHousehold.gia)} sq ft with lifts, stairs, corridors and plant · ${fmtM2(sch.perPerson.gia)} m² per person</small></dd></div>
+        ${sch.total.openCirculation > 0.5
+    ? `<div><dt>Gross floor, per household</dt><dd>${fmtM2(sch.perHousehold.gia)} m²<small>${fmtSqft(sch.perHousehold.gia)} sq ft with lifts, stairs, corridors, plant and ${fmtM2(sch.perHousehold.openCirculation)} m² of roofed open-air decks · enclosed gross ${fmtM2(sch.perHousehold.enclosed)} m²</small></dd></div>`
+    : `<div><dt>Enclosed gross, per household</dt><dd>${fmtM2(sch.perHousehold.gia)} m²<small>${fmtSqft(sch.perHousehold.gia)} sq ft with lifts, stairs, corridors and plant · ${fmtM2(sch.perPerson.gia)} m² per person</small></dd></div>`}
         <div><dt>Floor plate</dt><dd>${fmtM2(sch.plateMax, 0)} m²<small>${fmtSqft(sch.plateMax)} sq ft · net to gross ${(sch.netToGross * 100).toFixed(0)}%</small></dd></div>`}
       </dl>
     </div></section>`);
@@ -304,18 +308,28 @@ function buildPanel(b) {
       const lv = fl.levelList.filter((l) => fl.variants.some((v) => { const r = Array.isArray(v.levels) ? v.levels : [v.levels ?? v.level, v.levels ?? v.level]; return l >= r[0] && l <= r[1]; }));
       variantWrap.append(picker([{ id: '', label: 'Typical level' }, ...lv.map((l) => ({ id: String(l), label: `Level ${l}` }))], state.fl.level == null ? '' : String(state.fl.level), (id) => { state.fl.level = id === '' ? null : Number(id); floorView.redraw(); updateFloorSide(); }, 'Level of this floor type'));
     }
-    if (fl.states.length) variantWrap.append(picker([{ id: '', label: 'As drawn' }, ...fl.states.map((q) => ({ id: q.id, label: q.name || q.id }))], state.fl.state || '', (id) => { state.fl.state = id || null; floorView.redraw(); updateFloorSide(); }, 'State of this floor'));
+    if (fl.states.length) {
+      // a state the residents voted in is their choice: the picker says so, and each voted state carries its badge
+      const voted = fl.states.some((q) => q.voted != null);
+      if (voted) variantWrap.append(h('<p class="pick-label pick-label--vote">The residents’ choice <small>this floor’s rooms are theirs to re-fit by vote</small></p>'));
+      const pk = picker([{ id: '', label: 'As drawn' }, ...fl.states.map((q) => { const v = q.voted != null ? voteOf(q) : null; return { id: q.id, label: q.name || q.id, badge: v && v.ok ? `voted in ${v.year}` : '', title: v && v.ok ? v.text : '' }; })], state.fl.state || '', (id) => { state.fl.state = id || null; floorView.redraw(); updateFloorSide(); }, voted ? 'The residents’ choice: state of this floor' : 'State of this floor');
+      if (voted) pk.classList.add('pick--vote');
+      variantWrap.append(pk);
+    }
   }
   const fsplit = h('<div class="split"><div class="split__main"></div><aside class="side" aria-label="About this floor"></aside></div>');
   $('.split__main', fsplit).append(floorView.el);
   const floorSide = $('.side', fsplit);
   function updateFloorSide() {
     const fl = model.floors.find((f) => f.id === state.floor), row = sch.floors.find((f) => f.id === fl.id);
-    let s = `<h3>${esc(fl.name)}</h3><p>${esc(fl.description)}</p><dl>`
+    const stNow = state.fl.state ? fl.states.find((q) => q.id === state.fl.state) : null, voteNow = stNow && stNow.voted != null ? voteOf(stNow) : null;
+    const tierSum = (acc) => fl.spaces.filter((q) => q.cat === 'commons' && q.access === acc).reduce((a, q) => a + q.area, 0);
+    let s = `<h3>${esc(fl.name)}</h3><p>${esc(fl.description)}</p>${voteNow && voteNow.ok ? `<p class="vote-line"><span class="vote-badge">voted in ${voteNow.year}</span> ${esc(stNow.name || stNow.id)}${voteNow.by ? `, chosen by ${esc(voteNow.by)}` : ''}${voteNow.tally ? ` <small>${esc(voteNow.tally.text || `${voteNow.tally.for} for, ${voteNow.tally.against} against${voteNow.tally.abstain ? `, ${voteNow.tally.abstain} not voting` : ''}`)}</small>` : ''}</p>` : ''}<dl>`
       + `<dt>Levels</dt><dd>${fl.n > 1 ? `${fl.from} to ${fl.to}` : fl.from === 0 ? 'Ground' : fl.from}</dd><dt>Floor to floor</dt><dd>${fl.height} m</dd>`
       + (fl.units.length ? `<dt>Homes on the floor</dt><dd>${fl.units.length}</dd>` : '')
       + `<dt>Plate</dt><dd>${fmtM2(row.plate, 0)} m²</dd>`
       + (row.private ? `<dt>Private</dt><dd>${fmtM2(row.private, 0)} m²</dd>` : '') + (row.commons ? `<dt>Commons</dt><dd>${fmtM2(row.commons, 0)} m²</dd>` : '')
+      + (tierSum('residents') ? `<dt>Residents’ rooms</dt><dd>${fmtM2(tierSum('residents'), 0)} m²</dd>` : '') + (tierSum('open') ? `<dt>Open rooms</dt><dd>${fmtM2(tierSum('open'), 0)} m²</dd>` : '')
       + (row.circulation ? `<dt>Lifts, stairs, corridors</dt><dd>${fmtM2(row.circulation, 0)} m²</dd>` : '')
       + (row['shared-outdoor'] + row['private-outdoor'] ? `<dt>Open air</dt><dd>${fmtM2(row['shared-outdoor'] + row['private-outdoor'], 0)} m²</dd>` : '') + '</dl>';
     const route = curRoute();
@@ -424,17 +438,31 @@ function buildPanel(b) {
   }
   el.append(sched);
 
+  // ---- does the space fit the people? (programme.js)
+  const progSec = h(`<section class="sec" aria-labelledby="rp-${b.id}"><h2 id="rp-${b.id}">Rooms and people</h2></section>`);
+  // a building that declares the two kinds of shared space shows them here: residents' rooms against the residents, open rooms against their catchments
+  // phase H6: three groups (residents' rooms, neighbourhood venues from the city model, the long tail built because we can)
+  const h6 = tiers.declared && (tiers.demand.length || tiers.abundance.length);
+  const answer = h6 ? `${tiers.demand.length} neighbourhood venue${tiers.demand.length === 1 ? '' : 's'} from the city model · ${tiers.abundance.length} long-tail venue${tiers.abundance.length === 1 ? '' : 's'}${tiers.legacy ? ` · ${tiers.legacy} open rooms with no basis` : ''}` : null;
+  progSec.append(h(programmeHtml(tiers.declared ? tiers.residents : programmeReport(model), { id: b.id, tiers: tiers.declared ? { html: tierHtml(tiers, { id: b.id }), open: tiers.open, line: tiers.summary.line, answer } : null })));
+  el.append(progSec);
+
   // ---- checks
   const checks = h(`<section class="sec" aria-labelledby="c-${b.id}"><h2 id="c-${b.id}">Checks</h2><p class="sec-lede">What the validator measured on these plans, and anything it flagged.</p></section>`);
   const m = metrics;
   const rows = [
     ['Private area per household', `${fmtM2(m.privatePerHousehold)} m² <small>rule 418.06 ± 1%</small>`],
     ['Shared commons per household', `${fmtM2(m.commonsPerHousehold)} m² <small>rule 185.81 ± 2%</small>`],
+    ...(m.tiers.declared ? [['Residents’ rooms and open rooms', `${fmtM2(m.tiers.residentsPerHousehold ?? 0)} + ${fmtM2(m.tiers.openPerHousehold ?? 0)} m² <small>per household${m.tiers.split ? `: ${Math.round(m.tiers.split.residents * 100)}% / ${Math.round(m.tiers.split.open * 100)}%` : ''}</small>`], m.tiers.demand.length || m.tiers.abundance.length
+      ? ['Open venues', `${m.tiers.demand.length} + ${m.tiers.abundance.length} <small>neighbourhood venues from the city model, and long-tail venues (${fmtM2(m.tiers.abundanceArea / Math.max(1, m.households || 1))} m² per household of supply beyond measured demand)</small>`]
+      : ['Open venues', `${m.tiers.venues} <small>serving about ${Number(m.tiers.neighbours).toLocaleString('en-US')} neighbours</small>`]] : []),
     ['Outdoor space per household', `${fmtM2(m.outdoorPerHousehold)} m² <small>${fmtM2(m.privateOutdoorPerHousehold)} private</small>`],
     ['Private area per person', `${fmtM2(m.privatePerPerson)} m²`],
     ['Commons per person', `${fmtM2(m.commonsPerPerson)} m²`],
     ['Outdoor space per person', `${fmtM2(m.outdoorPerPerson)} m²`],
-    ['Enclosed gross per household', `${fmtM2(m.grossPerHousehold)} m² <small>${fmtM2(m.grossPerPerson)} m² per person</small>`],
+    m.openCirculationPerHousehold > 0.05
+      ? ['Gross floor per household', `${fmtM2(m.grossPerHousehold)} m² <small>with ${fmtM2(m.openCirculationPerHousehold)} m² of roofed open-air decks; enclosed gross ${fmtM2(m.enclosedPerHousehold)} m²</small>`]
+      : ['Enclosed gross per household', `${fmtM2(m.grossPerHousehold)} m² <small>${fmtM2(m.grossPerPerson)} m² per person</small>`],
     ['Net to gross', `${(m.netToGross * 100).toFixed(1)}% <small>largest plate ${fmtM2(m.plateArea, 0)} m²</small>`],
     ['Lifts, stairs and corridors', `${fmtM2(m.circulationArea, 0)} m²${m.openCirculationArea ? ` <small>${fmtM2(m.openCirculationArea, 0)} m² of it open-air galleries</small>` : ''}`],
     ['Dwelling area within 6 m of a window', `${Math.round(m.litShare * 100)}%`],
@@ -447,6 +475,8 @@ function buildPanel(b) {
     ['Category overrides', `${m.overrides.length} <small>${m.overrides.length ? 'listed in the schedule' : 'none'}</small>`],
     ['Sightlines declared', `${m.sightlines.length} <small>${m.sightlines.filter((q) => q.visible).length} clear</small>`],
     ['Bedrooms beside or over loud rooms', `${m.sound.length} <small>cleared by a declared build-up</small>`],
+    ['Step-free homes', `${m.stepFree.homes} of ${m.stepFree.of} <small>on one level, with a lift at the door</small>`],
+    ['Plan as a symbol', `${m.symbols.some((q) => q.banned) ? '<span class="bad">banned figure</span>' : m.symbols.some((q) => q.flags.length) ? 'flagged' : 'clear'} <small>${m.symbols.length} outline${m.symbols.length > 1 ? 's' : ''} tested against rotation and mirror</small>`],
     ['Height', `${m.height} m <small>${m.storeys} levels</small>`],
   ];
   checks.append(h(`<p class="verdict">${errors.length ? `<span class="bad">${errors.length} error${errors.length > 1 ? 's' : ''}</span> to fix` : '<span class="ok">No errors.</span>'}${warnings.length ? ` ${warnings.length} warning${warnings.length > 1 ? 's' : ''} to read.` : ' No warnings.'}</p>`));
@@ -497,4 +527,6 @@ tabs.addEventListener('keydown', (e) => {
 window.addEventListener('hashchange', () => show(location.hash.slice(1)));
 show(location.hash.slice(1));
 document.body.dataset.status = 'ready';
-window.__homes = { buildings, show };
+window.__homes = { buildings, show, broken };
+// a building file that failed to load is named, and the others are shown as usual
+if (broken.length) panel.before(h(`<p class="rule-note" role="status">Not shown: ${broken.map((q) => `<strong>${esc(q.id)}</strong> (${esc(q.error)})`).join('; ')}. The file could not be loaded; the other buildings are unaffected.</p>`));

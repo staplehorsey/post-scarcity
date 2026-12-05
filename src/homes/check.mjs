@@ -5,25 +5,32 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join, resolve } from 'node:path';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { validateBuilding } from './validate.js';
+import { programmeReport, programmeText } from './programme.js';
+import { tierText } from './tiers.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
 const svg = args.includes('--svg');
 const which = args.find((a) => !a.startsWith('--'));
-let list;
+let list, brokenCount = 0;
 if (which && /[\/.]/.test(which)) list = [(await import(pathToFileURL(resolve(which)).href)).default];
 else {
-  const { buildings } = await import('./buildings/index.js');
+  // each building file is loaded on its own: one that is mid-edit is reported and the others are still checked
+  const { buildings, broken, BUILDING_IDS } = await import('./buildings/index.js');
   list = which ? buildings.filter((b) => b.id === which) : buildings;
-  if (!list.length) { console.error(`no building "${which}" in buildings/index.js`); process.exit(2); }
+  for (const q of broken) if (!which || q.id === which) { console.log(`\n== ${q.id}\n  BROKEN  the file could not be loaded: ${q.error}`); brokenCount++; }
+  if (!list.length && !brokenCount) { console.error(`no building "${which}" in buildings/index.js (${BUILDING_IDS.join(', ')})`); process.exit(2); }
 }
-let bad = 0;
+let bad = brokenCount;
 for (const b of list) {
-  const { errors, warnings, metrics } = validateBuilding(b);
+  let res;
+  try { res = validateBuilding(b); } catch (err) { console.log(`\n== ${b.name} (${b.id})\n  BROKEN  the validator threw: ${err.message}`); bad++; continue; }
+  const { errors, warnings, metrics, model, tiers } = res;
   console.log(`\n== ${b.name} (${b.id})`);
   for (const e of errors) console.log(`  ERROR  [${e.rule}] ${e.where}: ${e.msg}`);
   for (const w of warnings) console.log(`  warn   [${w.rule}] ${w.where}: ${w.msg}`);
-  const { units, dualAspectRooms, sun, terraces, sound, sightlines, ...m } = metrics;
+  const { units, dualAspectRooms, sun, terraces, terraceBearings, sound, sightlines, programme, tiers: tierMetrics, symbols, stepFree, votes, ...m } = metrics;
+  void tierMetrics; void terraceBearings;
   for (const sp of sun?.spaces || []) console.log(`  sun: ${sp.name} (${sp.floor}): roofed ${Math.round(sp.covered * 100)}%, shaded at noon ${Math.round(sp.winter * 100)}% midwinter / ${Math.round(sp.equinox * 100)}% equinox / ${Math.round(sp.summer * 100)}% midsummer, ${sp.sunnyHours} of 7 sunny hours at the equinox`);
   for (const q of sightlines || []) console.log(`  sightline: ${q.name}: ${q.error ? q.error : q.visible ? `yes, ${Math.round(q.fraction * 100)}% of ${q.toName} from ${q.fromName}, ${q.distance} m` : `NO, ${q.toName} from ${q.fromName}`}`);
   for (const q of sound || []) console.log(`  sound cleared: ${q.sleep} / ${q.loud} (${q.kind}): ${q.note}`);
@@ -32,6 +39,14 @@ for (const b of list) {
   for (const [id, u] of Object.entries(units)) {
     console.log(`  unit ${id}: private ${u.privateArea.toFixed(2)} m2 (${(u.privateDeviation * 100).toFixed(2)}%), outdoor ${u.outdoorArea.toFixed(2)} m2, ${u.levels > 1 ? `${u.levels} levels, ` : ''}far corner to the door ${u.homeTravel} m (${u.homeExits} exit${u.homeExits === 1 ? '' : 's'}${u.protectedHall ? ', protected hall' : ''}), within 6 m of a window ${(u.litShare * 100).toFixed(0)}%, storage ${(u.storageShare * 100).toFixed(1)}%, work triangle ${u.workTriangle ?? 'n/a'} m, light from two sides: ${u.dualAspect.join(', ') || 'none'}`);
   }
+  for (const q of symbols || []) console.log(`  plan as a symbol: ${q.floors.join(', ')}: ${q.banned ? 'BANNED' : q.flags.length ? 'flagged: ' + q.flags.join('; ') : 'clear'} (turned 90 degrees ${q.rot4}, 120 degrees ${q.rot3}, best mirror ${q.mirror}, ${q.arms} arms)`);
+  if (stepFree && stepFree.of) console.log(`  step-free homes: ${stepFree.homes} of ${stepFree.of}; by level: ${Object.entries(stepFree.levels).map(([lv, r]) => `${lv}: ${r.deck ? `${r.stepFree}/${r.homes}` : 'no deck'}`).join(', ')}`);
+  for (const v of votes || []) console.log(`  vote: ${v.floor}, state ${v.state}: ${v.text || 'not a valid vote'}`);
+  // a building that declares the two kinds of shared space: residents' rooms at HIGH against the residents, open rooms against their catchments
+  if (tiers && tiers.declared) console.log('  ' + tierText(tiers).replace(/\n/g, '\n  '));
+  else console.log('  ' + programmeText(programmeReport(model)).replace(/\n/g, '\n  '));
+  if (tiers && tiers.declared && tiers.residents) for (const l of tiers.residents.linked) console.log(`    linked ${String(l.rule).padEnd(9)} ${String(l.floorName).padEnd(30).slice(0, 30)} needs ${Math.round(l.need)} m2, has ${Math.round(l.have)} m2  ${l.verdict}`);
+  for (const q of programme?.waived || []) console.log(`  programme waived: ${q.use || q.rule}${q.rooms ? ' ' + q.rooms.join(', ') : ''}${q.floor ? ' on ' + q.floor : ''} (${q.ratio ?? '-'}x): ${q.why}`);
   console.log(`  ${errors.length} error(s), ${warnings.length} warning(s)`);
   bad += errors.length;
   if (svg) {
